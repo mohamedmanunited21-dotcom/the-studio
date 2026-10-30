@@ -12,7 +12,8 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $py = (Get-Command python -ErrorAction SilentlyContinue).Source
-if (-not $py) { $py = "C:\Users\DELL\Python313\python.exe" }
+if (-not $py) { $py = (Get-Command py -ErrorAction SilentlyContinue).Source }
+if (-not $py) { throw "Python was not found on PATH. Install Python 3.11+ and tick Add python.exe to PATH." }
 $cf = Join-Path $PSScriptRoot "bin\cloudflared-windows-amd64.exe"
 $logs = Join-Path $PSScriptRoot "logs"
 New-Item -ItemType Directory -Force $logs, (Join-Path $root "backend\outputs_public") | Out-Null

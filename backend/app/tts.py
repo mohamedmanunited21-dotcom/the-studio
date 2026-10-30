@@ -13,16 +13,21 @@ import urllib.error
 import urllib.request
 
 
-def _load_env_file() -> None:
+def _load_env_file(env_path: Path | None = None) -> None:
     """Read backend/.env (git-ignored) so API keys never live in code. Real environment variables win."""
-    env_path = Path(__file__).resolve().parent.parent / ".env"
+    env_path = env_path or Path(__file__).resolve().parent.parent / ".env"
     if not env_path.is_file():
         return
     for line in env_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+            value = value.strip()
+            if value[:1] in ("'", '"') and value[:1] in value[1:]:
+                value = value[1:value.index(value[0], 1)]  # quoted: keep everything inside the quotes
+            else:
+                value = value.split(" #", 1)[0].split("\t#", 1)[0].strip()  # drop a trailing "# comment"
+            os.environ.setdefault(key.strip(), value)
 
 
 _load_env_file()

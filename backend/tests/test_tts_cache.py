@@ -37,3 +37,15 @@ def test_edge_cache_hits_and_prunes(monkeypatch, tmp_path):
     say("نص آخر", "c")
     say("نص ثالث", "d")
     assert len(list((tmp_path / "cache").glob("*.wav"))) == 2  # oldest entry pruned
+
+
+def test_env_file_strips_trailing_comments(monkeypatch, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text('ALLOW_SCRAPING=1                       # turn scraping on\nKEY_A="a # not a comment"\nKEY_B=plain\n', encoding="utf-8")
+    for key in ("ALLOW_SCRAPING", "KEY_A", "KEY_B"):
+        monkeypatch.delenv(key, raising=False)
+    tts._load_env_file(env)
+    import os
+    assert os.environ["ALLOW_SCRAPING"] == "1"
+    assert os.environ["KEY_A"] == "a # not a comment"
+    assert os.environ["KEY_B"] == "plain"
