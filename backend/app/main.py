@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 
 from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
 from .jobs import JobCancelled, JobStore
-from .library import MAX_UPLOAD_BYTES, import_remote_audio, import_uploaded_audio, import_uploaded_bytes, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
+from .library import MAX_UPLOAD_BYTES, import_remote_audio, provider_status, import_uploaded_audio, import_uploaded_bytes, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
 from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
 from .schemas import GenerateRequest, max_text_chars, ImportAssetRequest, TextPayload, UploadAssetRequest
 from .tts import available_voices
@@ -124,6 +124,7 @@ def get_config():
         "exact_pauses_supported": True,
         "max_segments": max_passages(),
         "max_text_chars": max_text_chars(),
+        "providers": provider_status(),
     }
 
 

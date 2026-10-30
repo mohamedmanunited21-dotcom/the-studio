@@ -1726,3 +1726,8 @@ body:has(.app-shell[data-theme="dark"]) {
   height: clamp(160px, 26vh, 320px);
   resize: vertical;
 }
+
+.cat-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

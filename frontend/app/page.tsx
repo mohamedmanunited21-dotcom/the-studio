@@ -240,6 +240,7 @@ export default function Studio() {
   const [effectId, setEffectId] = useState("none");
   const [musicGain, setMusicGain] = useState(0.18);
   const [maxChars, setMaxChars] = useState(6000);
+  const [providers, setProviders] = useState<Record<string, boolean>>({});
   const [musicIntro, setMusicIntro] = useState(0);
   const [musicOutro, setMusicOutro] = useState(2.5);
   const [loudness, setLoudness] = useState<"podcast" | "youtube" | "broadcast" | "off">("podcast");
@@ -355,13 +356,14 @@ export default function Studio() {
           callApi<{ voices: Voice[] }>("/api/voices"),
           callApi<{ assets: AudioAsset[] }>("/api/assets"),
           callApi<{ status: string; espeak_ng: boolean }>("/api/health"),
-          callApi<{ public_mode: boolean; exact_pauses_supported: boolean; max_text_chars?: number }>("/api/config").catch(() => ({ public_mode: false, exact_pauses_supported: true, max_text_chars: 6000 })),
+          callApi<{ public_mode: boolean; exact_pauses_supported: boolean; max_text_chars?: number; providers?: Record<string, boolean> }>("/api/config").catch(() => ({ public_mode: false, exact_pauses_supported: true, max_text_chars: 6000 })),
           callApi<StyleResult>("/api/style", { text: INITIAL_TEXT }).catch(() => null),
         ]);
         setVoices(v.voices);
         setAssets(a.assets);
         setIsPublicMode(cfg.public_mode);
         if (cfg.max_text_chars) setMaxChars(cfg.max_text_chars);
+        if ("providers" in cfg && cfg.providers) setProviders(cfg.providers);
         const preferred = v.voices.find(item => item.natural) || v.voices[0];
         if (preferred) {
           const savedVoice = localStorage.getItem("studio_voice");
@@ -2117,7 +2119,7 @@ export default function Studio() {
                   <div className="cat-pills">
                     {(
                       [
-                        { id: "all", label: "🌐 كل المنصات (9 منصات)" },
+                        { id: "all", label: `🌐 كل المنصات المتاحة (${Object.values(providers).filter(Boolean).length || 9})` },
                         { id: "openverse", label: "🆓 Openverse" },
                         { id: "pixabay", label: "🔊 Pixabay" },
                         { id: "freesound", label: "🎧 Freesound" },
@@ -2133,6 +2135,12 @@ export default function Studio() {
                         key={p.id}
                         type="button"
                         className={`cat-pill ${onlineProvider === p.id ? "active" : ""}`}
+                        disabled={p.id !== "all" && providers[p.id] === false}
+                        title={
+                          p.id !== "all" && providers[p.id] === false
+                            ? "معطّلة: لا توجد واجهة برمجية رسمية. فعّلها بإضافة ALLOW_SCRAPING=1 إلى backend/.env"
+                            : undefined
+                        }
                         onClick={() => void onSearchOnline(onlineQuery, p.id)}
                       >
                         {p.label}
