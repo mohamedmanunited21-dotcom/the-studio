@@ -46,7 +46,10 @@ class ImportAssetRequest(BaseModel):
     url: str = Field(min_length=8, max_length=1000)
     label: str = Field(min_length=1, max_length=100)
     kind: str = Field(default="effect", pattern="^(music|effect)$")
-    category: str = Field(default="مستوردة (CC0)", max_length=60)
+    category: str = Field(default="مستوردة", max_length=60)
+    license: str = Field(default="", max_length=200)
+    source: str = Field(default="", max_length=100)
+    source_url: str = Field(default="", max_length=1000)
 
 
 class UploadAssetRequest(BaseModel):

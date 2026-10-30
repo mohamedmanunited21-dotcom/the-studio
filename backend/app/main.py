@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
-from .audio import ASSET_CATALOG, ASSETS, concat_audio, get_catalog, make_silence, render, run
+from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
 from .jobs import JobCancelled, JobStore
 from .library import import_remote_audio, import_uploaded_audio, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
 from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
@@ -89,8 +89,10 @@ def assets():
                 "label": x["label"],
                 "kind": x["kind"],
                 "category": x.get("category", "عام"),
-                "license": x.get("license", "Project-generated audio; CC0 dedication (ملكية عامة مجانية)"),
+                "license": x.get("license", BUILTIN_LICENSE),
                 "origin": x.get("origin", "procedural"),
+                "source": x.get("source", ""),
+                "source_url": x.get("source_url", ""),
             }
             for x in catalog
         ]
@@ -148,7 +150,10 @@ def stream_pixabay(slug: str, request: Request):
 def import_library_item(payload: ImportAssetRequest):
     _public_blocked()
     try:
-        item = import_remote_audio(payload.url, payload.label, payload.kind, payload.category)
+        item = import_remote_audio(
+            payload.url, payload.label, payload.kind, payload.category,
+            license_info=payload.license, source=payload.source, source_url=payload.source_url,
+        )
         return {"status": "imported", "asset": item}
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])
@@ -254,6 +259,15 @@ def preview_job(job_id: uuid.UUID):
     return FileResponse(path, media_type="audio/mpeg", content_disposition_type="inline")
 
 
+@app.get("/api/download/{job_id}/credits")
+def download_credits(job_id: uuid.UUID):
+    job = JOBS.get(str(job_id))
+    path = DATA / str(job_id) / "credits.txt"
+    if not job or job["status"] != "completed" or not path.is_file():
+        raise HTTPException(404, "ملف الحقوق غير موجود")
+    return FileResponse(path, media_type="text/plain; charset=utf-8", filename=f"credits-{str(job_id)[:8]}.txt")
+
+
 @app.get("/api/download/{job_id}/{format}")
 def download(job_id: uuid.UUID, format: str):
     if format not in ("wav", "mp3"):
@@ -314,6 +328,13 @@ def merge_jobs(payload: MergeRequest, request: Request):
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(final_wav), "-codec:a", "libmp3lame", "-b:a", "192k", str(out_dir / "final.mp3")])
         with wave.open(str(final_wav), "rb") as f:
             total = round(f.getnframes() / f.getframerate(), 2)
+        credits = [
+            f"الجزء {i + 1}\n" + (DATA / str(jid) / "credits.txt").read_text(encoding="utf-8")
+            for i, jid in enumerate(payload.job_ids)
+            if (DATA / str(jid) / "credits.txt").is_file()
+        ]
+        if credits:
+            (out_dir / "credits.txt").write_text("\n".join(credits), encoding="utf-8")
         for leftover in out_dir.glob("part*.wav"):
             leftover.unlink()
         gap.unlink(missing_ok=True)

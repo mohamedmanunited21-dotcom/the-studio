@@ -745,14 +745,20 @@ export default function Studio() {
     }
   }
 
-  async function onImportRemote(url: string, label: string, kind: "music" | "effect", idKey: string) {
+  async function onImportRemote(
+    url: string, label: string, kind: "music" | "effect", idKey: string,
+    origin?: { license?: string; source?: string; page_url?: string }
+  ) {
     setImportingId(idKey);
     try {
       const res = await callApi<{ status: string; asset: AudioAsset }>("/api/library/import", {
         url,
         label,
         kind,
-        category: "مستوردة (CC0)",
+        category: origin?.source ? `مستوردة (${origin.source})` : "مستوردة",
+        license: origin?.license ?? "",
+        source: origin?.source ?? "",
+        source_url: origin?.page_url ?? url,
       });
       const updated = await callApi<{ assets: AudioAsset[] }>("/api/assets");
       setAssets(updated.assets);
@@ -955,6 +961,9 @@ export default function Studio() {
                 </a>
                 <a className="btn btn-outline" href={`${API}/api/download/${job.job_id}/wav`}>
                   <Download size={15} /> تحميل WAV
+                </a>
+                <a className="btn btn-outline" href={`${API}/api/download/${job.job_id}/credits`}>
+                  <Download size={15} /> ملف الحقوق
                 </a>
               </div>
             </div>
@@ -1934,7 +1943,12 @@ export default function Studio() {
                                   {item.category || (item.kind === "music" ? "موسيقى" : "مؤثر")}
                                 </small>
                               </div>
-                              <span className="sound-badge cc0">جاهز CC0</span>
+                              <span
+                                className={`sound-badge ${item.origin === "procedural" ? "cc0" : "license-check"}`}
+                                title={item.license}
+                              >
+                                {item.origin === "procedural" ? "مدمج CC0" : "راجع الرخصة"}
+                              </span>
                             </div>
                             <audio
                               className="asset-player"
@@ -2015,7 +2029,7 @@ export default function Studio() {
                                     type="button"
                                     className="btn btn-secondary"
                                     disabled={importingId !== ""}
-                                    onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx")}
+                                    onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx", item)}
                                   >
                                     {importingId === item.id + "_fx" ? (
                                       <LoaderCircle size={13} className="spin" />
@@ -2028,7 +2042,7 @@ export default function Studio() {
                                     type="button"
                                     className="btn btn-outline"
                                     disabled={importingId !== ""}
-                                    onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg")}
+                                    onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg", item)}
                                   >
                                     {importingId === item.id + "_bg" ? (
                                       <LoaderCircle size={13} className="spin" />
@@ -2134,7 +2148,7 @@ export default function Studio() {
                                 type="button"
                                 className="btn btn-secondary"
                                 disabled={importingId !== ""}
-                                onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx")}
+                                onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx", item)}
                               >
                                 {importingId === item.id + "_fx" ? (
                                   <LoaderCircle size={13} className="spin" />
@@ -2147,7 +2161,7 @@ export default function Studio() {
                                 type="button"
                                 className="btn btn-outline"
                                 disabled={importingId !== ""}
-                                onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg")}
+                                onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg", item)}
                               >
                                 {importingId === item.id + "_bg" ? (
                                   <LoaderCircle size={13} className="spin" />

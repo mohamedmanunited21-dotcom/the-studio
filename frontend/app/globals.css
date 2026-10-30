@@ -1054,6 +1054,13 @@ input[type="range"]::-webkit-slider-thumb:hover {
   border: 1px solid var(--primary-border);
 }
 
+.sound-badge.license-check {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--muted);
+  cursor: help;
+}
+
 .sound-actions {
   display: flex;
   gap: 6px;

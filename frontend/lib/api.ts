@@ -2,7 +2,7 @@
 export const API = process.env.NEXT_PUBLIC_SAME_ORIGIN === "1" ? "" : process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 export type Voice = { id: string; label: string; provider: string; natural: boolean };
-export type AudioAsset = { id: string; label: string; kind: "music" | "effect"; category?: string; license: string; origin: string };
+export type AudioAsset = { id: string; label: string; kind: "music" | "effect"; category?: string; license: string; origin: string; source?: string; source_url?: string };
 export type StyleResult = {
   id: string;
   name: string;
@@ -18,8 +18,8 @@ export type StyleResult = {
   explanation: string;
   voice_tone_controlled: boolean;
 };
-export type JobResult = { job_id: string; status: string; error?: string; duration_seconds?: number; segments?: number };
-export type RemoteAudioItem = { id: string; title: string; url: string; mime: string; size_kb: number; license: string; source: string; duration_seconds?: number | null };
+export type JobResult = { job_id: string; status: string; progress?: number; error?: string; duration_seconds?: number; segments?: number };
+export type RemoteAudioItem = { id: string; title: string; url: string; mime: string; size_kb: number; license: string; source: string; page_url?: string; duration_seconds?: number | null };
 export type ExternalLibraryInfo = { name: string; url: string; license: string; description: string; integrated: boolean };
 export type LibrarySearchResponse = { query: string; translated_query: string; results: RemoteAudioItem[]; directories: ExternalLibraryInfo[] };
 

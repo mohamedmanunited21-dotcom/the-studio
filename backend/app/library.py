@@ -816,8 +816,9 @@ def search_bbc(query: str, limit: int = 16) -> list[dict]:
             "url": f"https://sound-effects-media.bbcrewind.co.uk/mp3/{file_name}.mp3",
             "mime": "audio/mpeg",
             "size_kb": round(mp3_bytes / 1024.0, 1) if mp3_bytes else round(dur_s * 16.0, 1),
-            "license": "BBC Sound Effects Archive",
+            "license": "BBC RemArc — للاستخدام الشخصي والتعليمي فقط، غير تجاري",
             "source": "BBC Sound Effects",
+            "page_url": f"https://sound-effects.bbcrewind.co.uk/search?q={sfx_id}",
             "duration_seconds": dur_s,
         }
         if _is_relevant_result(candidate, eng_q, query):
@@ -1046,8 +1047,10 @@ def search_freesound(query: str, limit: int = 16) -> list[dict]:
             "url": hq_mp3,
             "mime": "audio/mpeg",
             "size_kb": round(dur_s * 20.0, 1) if dur_s else 0,
-            "license": "Freesound CC",
+            # Freesound licenses differ per sound (CC0, CC-BY, CC-BY-NC); the page states which one.
+            "license": "Creative Commons — تختلف لكل ملف، راجع صفحة الصوت",
             "source": "Freesound.org",
+            "page_url": f"https://freesound.org/s/{sound_id}/",
             "duration_seconds": dur_s or None,
         }
         if _is_relevant_result(candidate, eng_q, query):
@@ -1333,7 +1336,13 @@ def _resolve_import_url(url: str) -> str:
     return u
 
 
-def import_remote_audio(url: str, label: str, kind: str, category: str = "مستوردة (CC0)") -> dict:
+UNKNOWN_LICENSE = "غير محددة — راجع رخصة المصدر قبل أي استخدام تجاري"
+
+
+def import_remote_audio(
+    url: str, label: str, kind: str, category: str = "مستوردة",
+    license_info: str = "", source: str = "", source_url: str = "",
+) -> dict:
     """Download a free remote audio file from Pixabay, Freesound, BBC, Mixkit, ZapSplat, Ende.app, Chosic, or Wikimedia, normalize to 24kHz WAV, and add to catalog."""
     from curl_cffi import requests as cffi_requests
 
@@ -1425,7 +1434,10 @@ def import_remote_audio(url: str, label: str, kind: str, category: str = "مست
         kind=kind,
         category=category,
         rel_file=f"custom/{asset_id}.wav",
-        license_info="Free / CC0 Imported Audio",
+        license_info=license_info.strip() or UNKNOWN_LICENSE,
+        origin="imported",
+        source=source.strip(),
+        source_url=(source_url or url).strip(),
     )
 
 
@@ -1473,5 +1485,7 @@ def import_uploaded_audio(filename: str, data_b64: str, label: str, kind: str, c
         kind=kind,
         category=category,
         rel_file=f"custom/{asset_id}.wav",
-        license_info="User Uploaded Audio (Pixabay / Chosic / Ende)",
+        license_info="ملف رفعه المستخدم — التحقق من رخصته مسؤوليته",
+        origin="uploaded",
+        source=filename,
     )

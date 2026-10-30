@@ -54,6 +54,8 @@ ASSET_CATALOG = [
 ]
 ASSET_MAP = {a["id"]: a for a in ASSET_CATALOG}
 CUSTOM_MANIFEST = ASSETS / "custom" / "catalog.json"
+BUILTIN_LICENSE = "مولّد داخل المشروع — CC0 (ملكية عامة)"
+LEGACY_CC0_LABEL = "Free / CC0 Imported Audio"
 _CATALOG_LOCK = Lock()
 
 
@@ -65,6 +67,8 @@ def get_catalog() -> list[dict]:
                 custom_items = json.loads(CUSTOM_MANIFEST.read_text(encoding="utf-8"))
                 if isinstance(custom_items, list):
                     for c in custom_items:
+                        if c.get("license") == LEGACY_CC0_LABEL:  # older imports were all labelled CC0 by mistake
+                            c = {**c, "license": "غير محددة (استيراد سابق) — راجع المصدر قبل أي استخدام تجاري", "origin": "imported"}
                         if (ASSETS / c.get("file", "")).is_file():
                             items.append(c)
                             ASSET_MAP[c["id"]] = c
@@ -73,7 +77,10 @@ def get_catalog() -> list[dict]:
     return items
 
 
-def register_custom_asset(asset_id: str, label: str, kind: str, category: str, rel_file: str, license_info: str = "CC0 / Public Domain") -> dict:
+def register_custom_asset(
+    asset_id: str, label: str, kind: str, category: str, rel_file: str, license_info: str,
+    origin: str = "imported", source: str = "", source_url: str = "",
+) -> dict:
     CUSTOM_MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     with _CATALOG_LOCK:
         existing: list[dict] = []
@@ -89,8 +96,12 @@ def register_custom_asset(asset_id: str, label: str, kind: str, category: str, r
             "category": category,
             "file": rel_file,
             "license": license_info,
-            "origin": "imported-cc0",
+            "origin": origin,
         }
+        if source:
+            entry["source"] = source
+        if source_url:
+            entry["source_url"] = source_url
         existing = [x for x in existing if x.get("id") != asset_id]
         existing.insert(0, entry)
         # Atomic write via temporary file
@@ -99,6 +110,27 @@ def register_custom_asset(asset_id: str, label: str, kind: str, category: str, r
         os.replace(tmp_manifest, CUSTOM_MANIFEST)
         ASSET_MAP[asset_id] = entry
     return entry
+
+
+def write_credits(req: GenerateRequest, path: Path) -> None:
+    """Plain-text attribution for every music and effect track used, to ship with the recording."""
+    get_catalog()
+    lines = ["حقوق وإشارات الموسيقى والمؤثرات", "=" * 32, ""]
+    used = [(name, ASSET_MAP.get(asset_id)) for name, asset_id in (("الموسيقى", req.music_id), ("المؤثر", req.effect_id)) if asset_id != "none"]
+    if not used:
+        lines.append("لا توجد موسيقى أو مؤثرات في هذا التسجيل.")
+    for role, asset in used:
+        if not asset:
+            continue
+        lines.append(f"{role}: {asset['label']}")
+        lines.append(f"  الرخصة: {asset.get('license', BUILTIN_LICENSE)}")
+        if asset.get("source"):
+            lines.append(f"  المصدر: {asset['source']}")
+        if asset.get("source_url"):
+            lines.append(f"  الرابط: {asset['source_url']}")
+        lines.append("")
+    lines.append("الصوت المنطوق: مولّد آليًا عبر محرك الصوت المختار؛ راجع شروط استخدام مزوّد الصوت.")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def run(cmd: list[str], timeout: int = 120) -> None:
@@ -300,6 +332,7 @@ def render(req: GenerateRequest, out_folder: Path, on_progress=None, should_canc
         wav = out_folder / "final.wav"
         mix(narration, req, wav)
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), "-codec:a", "libmp3lame", "-b:a", "192k", str(out_folder / "final.mp3")])
+        write_credits(req, out_folder / "credits.txt")
         with wave.open(str(wav), "rb") as f:
             duration = round(f.getnframes() / f.getframerate(), 2)
         return {"duration_seconds": duration, "segments": len(spoken)}
