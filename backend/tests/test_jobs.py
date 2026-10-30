@@ -40,3 +40,33 @@ def test_purge_expired_removes_rows_and_files(tmp_path):
     assert store.get("old") is None and not (tmp_path / "old").exists()
     assert store.get("fresh") and (tmp_path / "fresh").exists()
     assert store.get("running")["status"] == "queued"  # active jobs are never purged
+
+
+def test_restart_frees_capacity_even_for_fresh_jobs(tmp_path):
+    store = JobStore(tmp_path)
+    for jid in ("a", "b"):
+        store.create_if_capacity(jid, 2)
+        store.update(jid, "processing")
+    again = JobStore(tmp_path)  # server restarted seconds later
+    assert again.create_if_capacity("c", 2)
+
+
+def test_dead_worker_is_failed_without_restart(tmp_path):
+    store = JobStore(tmp_path)
+    store.create_if_capacity("a", 1)
+    import sqlite3
+    with sqlite3.connect(store.db) as c:
+        c.execute("UPDATE jobs SET updated_at=? WHERE job_id='a'", (time.time() - 3600,))
+    assert store.create_if_capacity("b", 1)
+    assert store.get("a")["status"] == "failed"
+
+
+def test_cancel_sticks_and_finished_jobs_cannot_be_cancelled(tmp_path):
+    store = JobStore(tmp_path)
+    store.create_if_capacity("a", 5)
+    assert store.cancel("a") and store.is_cancelled("a")
+    store.update("a", "completed", duration_seconds=1.0)  # worker finishing late
+    assert store.get("a")["status"] == "cancelled"
+    store.create_if_capacity("b", 5)
+    store.update("b", "completed")
+    assert not store.cancel("b") and not store.cancel("missing")

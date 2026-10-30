@@ -213,7 +213,13 @@ def _group_for_synthesis(passages: list[tuple[str, str]], req: GenerateRequest) 
     return grouped
 
 
-def render(req: GenerateRequest, out_folder: Path, on_progress=None) -> dict:
+def render(req: GenerateRequest, out_folder: Path, on_progress=None, should_cancel=None) -> dict:
+    from .jobs import JobCancelled
+
+    def check_cancel() -> None:
+        if should_cancel and should_cancel():
+            raise JobCancelled()
+
     out_folder.mkdir(parents=True, exist_ok=True)
     passages = split_with_cues(req.text, lambda chunk: split_passages(apply_glossary(normalize_numbers(chunk), req.glossary)))
     spoken = [p for p in passages if not is_silence(p[1])]
@@ -242,6 +248,7 @@ def render(req: GenerateRequest, out_folder: Path, on_progress=None) -> dict:
         count_lock = Lock()
 
         def synth_one(i: int) -> Path:
+            check_cancel()  # stop before spending another request on a cancelled job
             work = temp / f"w{i:03}"
             work.mkdir()
             raw = work / "raw.wav"
@@ -274,6 +281,7 @@ def render(req: GenerateRequest, out_folder: Path, on_progress=None) -> dict:
                     future.cancel()
                 raise
 
+        check_cancel()
         pieces = []
         for i, (text, pause_kind) in enumerate(synth_units):
             if is_silence(pause_kind):

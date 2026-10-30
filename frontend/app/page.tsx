@@ -4,7 +4,7 @@ import {
   AudioLines, BookOpenText, Check, ChevronDown, ChevronUp, CloudDownload,
   Compass, Download, ExternalLink, FolderUp, Globe, Headphones, Library,
   LoaderCircle, MicVocal, Moon, Music2, PauseCircle, Play, PlusCircle,
-  Search, SlidersHorizontal, Sparkles, Sun, Trash2, Upload, Volume2, WandSparkles, X
+  Search, SlidersHorizontal, Sparkles, Square, Sun, Trash2, Upload, Volume2, WandSparkles, X
 } from "lucide-react";
 import {
   API, AudioAsset, ExternalLibraryInfo, JobResult,
@@ -382,7 +382,7 @@ export default function Studio() {
   }, []);
 
   useEffect(() => {
-    if (!job || job.status === "completed" || job.status === "failed") return;
+    if (!job || job.status === "completed" || job.status === "failed" || job.status === "cancelled") return;
     let cancelled = false;
     const poll = async () => {
       try {
@@ -396,6 +396,10 @@ export default function Studio() {
         if (next.status === "failed") {
           setMode("error");
           setNotice(next.error || "فشل التوليد");
+        }
+        if (next.status === "cancelled") {
+          setMode("idle");
+          setNotice("أُلغي التوليد.");
         }
       } catch (e) {
         if (!cancelled) {
@@ -693,6 +697,18 @@ export default function Studio() {
     }
   }
 
+  async function onCancelGenerate() {
+    if (!job?.job_id) return;
+    try {
+      await callApi(`/api/jobs/${job.job_id}/cancel`, {});
+      setJob({ ...job, status: "cancelled" });
+      setMode("idle");
+      setNotice("أُلغي التوليد.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "تعذر الإلغاء");
+    }
+  }
+
   async function onSearchOnline(
     queryOverride?: string,
     providerOverride?: "all" | "openverse" | "pixabay" | "freesound" | "bbc" | "mixkit" | "zapsplat" | "ende" | "chosic" | "wikimedia"
@@ -911,6 +927,11 @@ export default function Studio() {
             )}
             {mode === "working" ? "جاري إنشاء التسجيل ومزج المسارات..." : "إنشاء الصوت النهائي"}
           </button>
+          {mode === "working" && job?.job_id && (
+            <button className="btn btn-outline" type="button" onClick={() => void onCancelGenerate()}>
+              <Square size={16} /> إيقاف التوليد
+            </button>
+          )}
     
           {notice && (
             <div role="status" className={`notice ${mode === "error" ? "notice-error" : ""}`}>
@@ -1735,6 +1756,11 @@ export default function Studio() {
           )}
           {mode === "working" ? "جاري إنشاء التسجيل..." : `إنشاء الصوت النهائي · ≈ ${formatDuration(estSeconds)}`}
         </button>
+        {mode === "working" && job?.job_id && (
+          <button className="btn btn-outline" type="button" onClick={() => void onCancelGenerate()}>
+            <Square size={16} /> إيقاف التوليد
+          </button>
+        )}
       </div>
 
       {/* =================================================================

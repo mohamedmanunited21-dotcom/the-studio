@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
 from .audio import ASSET_CATALOG, ASSETS, concat_audio, get_catalog, make_silence, render, run
-from .jobs import JobStore
+from .jobs import JobCancelled, JobStore
 from .library import import_remote_audio, import_uploaded_audio, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
 from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
 from .schemas import GenerateRequest, ImportAssetRequest, TextPayload, UploadAssetRequest
@@ -180,8 +180,15 @@ def _worker(job_id: str, payload: GenerateRequest):
     try:
         JOBS.update(job_id, "processing")
         JOBS.heartbeat(job_id)
-        result = render(payload, DATA / job_id, on_progress=lambda done, total: JOBS.set_progress(job_id, done / max(1, total)))
+        result = render(
+            payload,
+            DATA / job_id,
+            on_progress=lambda done, total: JOBS.set_progress(job_id, done / max(1, total)),
+            should_cancel=lambda: JOBS.is_cancelled(job_id),
+        )
         JOBS.update(job_id, "completed", duration_seconds=result["duration_seconds"], segments=result["segments"])
+    except JobCancelled:
+        shutil.rmtree(DATA / job_id, ignore_errors=True)
     except Exception as exc:
         JOBS.update(job_id, "failed", error=str(exc)[:350])
 
@@ -227,6 +234,13 @@ def get_job(job_id: uuid.UUID):
     if not record:
         raise HTTPException(404, "العملية غير موجودة")
     return {"job_id": str(job_id), **record}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: uuid.UUID):
+    if not JOBS.cancel(str(job_id)):
+        raise HTTPException(409, "لا يمكن إلغاء هذه العملية: انتهت أو غير موجودة")
+    return {"job_id": str(job_id), "status": "cancelled"}
 
 
 @app.get("/api/jobs/{job_id}/preview")
