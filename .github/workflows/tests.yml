@@ -66,7 +66,8 @@ jobs:
         run: |
           NEXT_PUBLIC_API_BASE=http://localhost:8000 npm run build
           npx next start -p 3000 > /tmp/web.log 2>&1 &
-          npx --yes wait-on --timeout 60000 http://localhost:3000 http://localhost:8000/api/health
+          # http-get: the API answers GET only (wait-on would otherwise probe with HEAD and get 405)
+          npx --yes wait-on --timeout 60000 http-get://localhost:3000 http-get://localhost:8000/api/health
       - name: Run the browser test
         working-directory: e2e
         run: npm test
