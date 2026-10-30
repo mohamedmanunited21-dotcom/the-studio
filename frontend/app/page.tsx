@@ -239,6 +239,9 @@ export default function Studio() {
   const [musicId, setMusicId] = useState("none");
   const [effectId, setEffectId] = useState("none");
   const [musicGain, setMusicGain] = useState(0.18);
+  const [musicIntro, setMusicIntro] = useState(0);
+  const [musicOutro, setMusicOutro] = useState(2.5);
+  const [loudness, setLoudness] = useState<"podcast" | "youtube" | "broadcast" | "off">("podcast");
   const [effectGain, setEffectGain] = useState(0.1);
   const [effectOffset, setEffectOffset] = useState(0);
   const [exactPauses, setExactPauses] = useState(false);
@@ -460,6 +463,9 @@ export default function Studio() {
         music_gain: kind === "mix" ? musicGain : 0,
         effect_gain: kind === "mix" ? effectGain : 0,
         effect_offset_ms: kind === "mix" ? Math.round(effectOffset * 1000) : 0,
+        music_intro_ms: kind === "mix" ? Math.round(musicIntro * 1000) : 0,
+        music_outro_ms: kind === "mix" ? Math.round(musicOutro * 1000) : 0,
+        loudness,
         glossary: parseGlossary(),
       });
       let result = started;
@@ -510,6 +516,9 @@ export default function Studio() {
           music_gain: musicGain,
           effect_gain: effectGain,
           effect_offset_ms: Math.round(effectOffset * 1000),
+          music_intro_ms: Math.round(musicIntro * 1000),
+          music_outro_ms: Math.round(musicOutro * 1000),
+          loudness,
           glossary: parseGlossary(),
         });
       } catch (e) {
@@ -685,6 +694,9 @@ export default function Studio() {
         music_gain: musicGain,
         effect_gain: effectGain,
         effect_offset_ms: Math.round(effectOffset * 1000),
+        music_intro_ms: Math.round(musicIntro * 1000),
+        music_outro_ms: Math.round(musicOutro * 1000),
+        loudness,
         glossary: parseGlossary(),
       });
       setJob(result);
@@ -1654,6 +1666,34 @@ export default function Studio() {
                           onChange={e => setMusicGain(Number(e.target.value))}
                         />
                       </div>
+                      <div className="field" style={{ marginTop: "10px" }}>
+                        <label htmlFor="musicIntro">
+                          مقدمة موسيقية قبل الكلام <strong>{musicIntro.toFixed(1)} ث</strong>
+                        </label>
+                        <input
+                          id="musicIntro"
+                          type="range"
+                          min="0"
+                          max="8"
+                          step="0.5"
+                          value={musicIntro}
+                          onChange={e => setMusicIntro(Number(e.target.value))}
+                        />
+                      </div>
+                      <div className="field" style={{ marginTop: "10px" }}>
+                        <label htmlFor="musicOutro">
+                          ذيل الموسيقى بعد آخر كلمة (يتلاشى تدريجيًا) <strong>{musicOutro.toFixed(1)} ث</strong>
+                        </label>
+                        <input
+                          id="musicOutro"
+                          type="range"
+                          min="0"
+                          max="8"
+                          step="0.5"
+                          value={musicOutro}
+                          onChange={e => setMusicOutro(Number(e.target.value))}
+                        />
+                      </div>
                       <audio
                         className="asset-player"
                         controls
@@ -1661,6 +1701,16 @@ export default function Studio() {
                       />
                     </>
                   )}
+                </div>
+
+                <div className="field" style={{ margin: "12px 0" }}>
+                  <label htmlFor="loudness">مستوى الصوت النهائي</label>
+                  <select id="loudness" value={loudness} onChange={e => setLoudness(e.target.value as typeof loudness)}>
+                    <option value="podcast">بودكاست وكتب صوتية (-16 LUFS)</option>
+                    <option value="youtube">يوتيوب ومنصات التواصل (-14 LUFS)</option>
+                    <option value="broadcast">إذاعة وتلفزيون (-23 LUFS)</option>
+                    <option value="off">بدون توحيد (مستوى المحرك كما هو)</option>
+                  </select>
                 </div>
 
                 {/* Slot 2: Sound Effect / Ambience */}

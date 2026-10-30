@@ -159,6 +159,11 @@ def concat_audio(pieces: list[Path], dst: Path) -> None:
     run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", str(concat_file), "-c:a", "pcm_s16le", str(dst)])
 
 
+def wav_seconds(path: Path) -> float:
+    with wave.open(str(path), "rb") as f:
+        return f.getnframes() / f.getframerate()
+
+
 def mix(narration: Path, req: GenerateRequest, output: Path) -> None:
     get_catalog()
     music = ASSET_MAP.get(req.music_id) if req.music_id != "none" else None
@@ -170,24 +175,71 @@ def mix(narration: Path, req: GenerateRequest, output: Path) -> None:
     if not music and not effect:
         normalize_audio(narration, output)
         return
+    # With music, the recording gets an optional intro before the first word and a tail after the last one,
+    # during which the music plays alone and then fades out instead of stopping dead on the last syllable.
+    intro_ms = req.music_intro_ms if music else 0
+    outro_ms = req.music_outro_ms if music else 0
+    total = wav_seconds(narration) + (intro_ms + outro_ms) / 1000
+    fade_out = max(0.3, min(3.0, outro_ms / 1000))
+    fade_in = min(1.5, intro_ms / 1000) if intro_ms else 0.05
+    tail = f"afade=t=in:d={fade_in:.3f},afade=t=out:st={max(0.0, total - fade_out):.3f}:d={fade_out:.3f}"
+
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(narration)]
-    filters = ["[0:a]aformat=sample_rates=24000:channel_layouts=mono,asplit=2[voice][key]" if music else "[0:a]aformat=sample_rates=24000:channel_layouts=mono[voice]"]
+    voice = "[0:a]aformat=sample_rates=24000:channel_layouts=mono"
+    if intro_ms:
+        voice += f",adelay={intro_ms}:all=1"
+    if outro_ms:
+        voice += f",apad=pad_dur={outro_ms / 1000:.3f}"
+    filters = [voice + (",asplit=2[voice][key]" if music else "[voice]")]
     streams = ["[voice]"]
     idx = 1
     if music:
         command += ["-stream_loop", "-1", "-i", str(ASSETS / music["file"])]
         filters.append(f"[{idx}:a]aformat=sample_rates=24000:channel_layouts=mono,volume={req.music_gain}[bg]")
-        filters.append("[bg][key]sidechaincompress=threshold=0.015:ratio=12:attack=20:release=450[ducked]")
+        filters.append(f"[bg][key]sidechaincompress=threshold=0.015:ratio=12:attack=20:release=450,{tail}[ducked]")
         streams.append("[ducked]")
         idx += 1
     if effect:
         command += ["-stream_loop", "-1", "-i", str(ASSETS / effect["file"])]
-        delay = f"adelay={req.effect_offset_ms}:all=1," if req.effect_offset_ms else ""
-        filters.append(f"[{idx}:a]aformat=sample_rates=24000:channel_layouts=mono,{delay}volume={req.effect_gain}[fx]")
+        offset = req.effect_offset_ms + intro_ms  # the offset counts from the first word
+        delay = f"adelay={offset}:all=1," if offset else ""
+        fx_tail = f",afade=t=out:st={max(0.0, total - fade_out):.3f}:d={fade_out:.3f}" if music else ""
+        filters.append(f"[{idx}:a]aformat=sample_rates=24000:channel_layouts=mono,{delay}volume={req.effect_gain}{fx_tail}[fx]")
         streams.append("[fx]")
     filters.append("".join(streams) + f"amix=inputs={len(streams)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]")
     command += ["-filter_complex", ";".join(filters), "-map", "[out]", "-c:a", "pcm_s16le", "-ar", "24000", "-ac", "1", "-shortest", str(output)]
     run(command, timeout=180)
+
+
+LOUDNESS_TARGETS = {"podcast": -16.0, "youtube": -14.0, "broadcast": -23.0}
+
+
+def master_loudness(src: Path, dst: Path, target: str) -> None:
+    """Two-pass EBU R128 loudness normalization, so every recording has the same perceived level."""
+    if target not in LOUDNESS_TARGETS:
+        shutil.copyfile(src, dst)
+        return
+    lufs = LOUDNESS_TARGETS[target]
+    spec = f"loudnorm=I={lufs}:TP=-1.5:LRA=11"
+    probe = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", spec + ":print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=300,
+    )
+    measured = None
+    try:
+        block = probe.stderr[probe.stderr.rindex("{"):probe.stderr.rindex("}") + 1]
+        measured = json.loads(block)
+        float(measured["input_i"])  # "-inf" for pure silence
+    except (ValueError, KeyError, TypeError):
+        measured = None
+    if measured is None or measured["input_i"] in ("-inf", "inf"):
+        shutil.copyfile(src, dst)  # silence or unmeasurable audio: leave it as it is
+        return
+    spec += (
+        f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}"
+        f":measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true"
+    )
+    run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-af", spec, "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)], timeout=300)
 
 
 SENTENCE_GROUP_CHARS = 450  # about 30 seconds of speech per request
@@ -329,8 +381,10 @@ def render(req: GenerateRequest, out_folder: Path, on_progress=None, should_canc
                 pieces.append(silence)
         narration = temp / "narration.wav"
         concat_audio(pieces, narration)
+        mixed = temp / "mixed.wav"
+        mix(narration, req, mixed)
         wav = out_folder / "final.wav"
-        mix(narration, req, wav)
+        master_loudness(mixed, wav, req.loudness)
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(wav), "-codec:a", "libmp3lame", "-b:a", "192k", str(out_folder / "final.mp3")])
         write_credits(req, out_folder / "credits.txt")
         with wave.open(str(wav), "rb") as f:

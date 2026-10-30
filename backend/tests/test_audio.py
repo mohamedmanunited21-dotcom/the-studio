@@ -135,3 +135,43 @@ def test_api_job_lifecycle_numbers_and_glossary(monkeypatch, tmp_path: Path):
     assert "2026" not in spoken[0] and "سِيسَم" in spoken[0]
     assert client.get(f"/api/download/{job_id}/mp3").status_code == 200
     assert client.post("/api/generate", json={"text": "x", "glossary": {"": "y"}}).status_code == 422
+
+
+def _lufs(path: Path) -> float:
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    return float(err[err.rindex("I:"):].split()[1])
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg not installed")
+def test_loudness_targets(tmp_path: Path):
+    narration = _narration(tmp_path / "n.wav", 6, 0.5)  # quiet engine output (about -21 LUFS)
+    for target, expected in (("podcast", -16), ("youtube", -14), ("broadcast", -23)):
+        out = tmp_path / f"{target}.wav"
+        audio.master_loudness(narration, out, target)
+        assert abs(_lufs(out) - expected) < 1.0, (target, _lufs(out))
+    off = tmp_path / "off.wav"
+    audio.master_loudness(narration, off, "off")
+    assert abs(_lufs(off) - _lufs(narration)) < 0.2
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg not installed")
+def test_music_intro_and_fading_tail(tmp_path: Path):
+    narration = _narration(tmp_path / "n.wav", 2, 0.01)
+    out = tmp_path / "o.wav"
+    audio.mix(narration, GenerateRequest(text="x", music_id="music_ambient", music_gain=0.4,
+                                         music_intro_ms=2000, music_outro_ms=3000), out)
+    samples, rate = _read_samples(out)
+    assert abs(len(samples) / rate - 7.0) < 0.1  # 2 s intro + 2 s speech + 3 s tail
+    assert _rms(samples, 0.8, 1.8, rate) > 200, "music plays alone during the intro"
+    assert _rms(samples, 4.3, 5.0, rate) > 2 * _rms(samples, 6.6, 6.98, rate), "music fades out at the end"
+    assert _rms(samples, 6.95, 7.0, rate) < 150, "no abrupt cut on the last sample"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg not installed")
+def test_silence_is_left_alone_by_loudness(tmp_path: Path):
+    silent = tmp_path / "s.wav"
+    audio.make_silence(silent, 1000)
+    out = tmp_path / "o.wav"
+    audio.master_loudness(silent, out, "podcast")
+    assert out.stat().st_size == silent.stat().st_size

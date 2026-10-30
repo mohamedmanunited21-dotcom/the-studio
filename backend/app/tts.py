@@ -118,7 +118,35 @@ def _clean_for_tts(text: str, is_neural: bool) -> str:
     return cleaned or text.strip()
 
 
-import re
+CACHE_DIR = Path(__file__).resolve().parent.parent / "assets" / "tts_cache"
+CACHE_MAX_FILES = int(os.getenv("TTS_CACHE_MAX_FILES", "3000"))
+
+
+def _cache_file(*parts: object) -> Path:
+    import hashlib
+    key = hashlib.sha256("|".join(str(p) for p in parts).encode("utf-8")).hexdigest()[:24]
+    return CACHE_DIR / f"{key}.wav"
+
+
+def _cache_get(path: Path, dest: Path) -> bool:
+    if path.is_file() and path.stat().st_size > 1000:
+        shutil.copyfile(path, dest)
+        os.utime(path)  # recently used files survive pruning
+        return True
+    return False
+
+
+def _cache_put(src: Path, path: Path) -> None:
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, path)
+        files = sorted(CACHE_DIR.glob("*.wav"), key=lambda f: f.stat().st_mtime)
+        for old in files[: max(0, len(files) - CACHE_MAX_FILES)]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass  # the cache is an optimisation; never fail a render because of it
 
 
 def _get_google_api_keys() -> list[str]:
@@ -187,18 +215,13 @@ FEMALE_GOOGLE_VOICES = {
 
 
 def _gemini_tts_synthesize(text: str, voice_name: str, speed: float, wav_path: Path, work: Path, api_key: str | None = None) -> None:
-    import hashlib
     import wave
 
     short_voice = voice_name.split("-")[-1] if "-" in voice_name else voice_name
 
     # Check local TTS cache first to save API quota and return instant previews
-    cache_dir = Path(__file__).resolve().parent.parent / "assets" / "tts_cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_key = hashlib.sha256(f"{short_voice}|{round(speed, 2)}|{GEMINI_TTS_INSTRUCTION}|{text.strip()}".encode("utf-8")).hexdigest()[:24]
-    cached_wav = cache_dir / f"{cache_key}.wav"
-    if cached_wav.is_file() and cached_wav.stat().st_size > 1000:
-        shutil.copyfile(cached_wav, wav_path)
+    cached_wav = _cache_file(short_voice, round(speed, 2), GEMINI_TTS_INSTRUCTION, text.strip())
+    if _cache_get(cached_wav, wav_path):
         return
 
     body = json.dumps({
@@ -265,10 +288,7 @@ def _gemini_tts_synthesize(text: str, voice_name: str, speed: float, wav_path: P
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw), "-af", af, "-ac", "1", "-ar", "24000", str(wav_path)],
         check=True, timeout=120,
     )
-    try:
-        shutil.copyfile(wav_path, cached_wav)
-    except Exception:
-        pass
+    _cache_put(wav_path, cached_wav)
 
 
 def _google_synthesize(text: str, voice_name: str, speed: float, wav_path: Path, work: Path) -> None:
@@ -329,6 +349,10 @@ def synthesize(text: str, voice_id: str, speed: float, wav_path: Path, work: Pat
         clean_text = _clean_for_tts(text, is_neural=True)
         output = work / "speech.mp3"
         rate = round((speed - 1) * 100)
+        # Same text, voice and speed give the same audio: re-rendering after changing only the music is instant.
+        cached = _cache_file("edge", voice_id, rate, clean_text)
+        if _cache_get(cached, wav_path):
+            return
         # A book chapter makes dozens of connections in a row; one network hiccup must not lose the whole chapter.
         last_error: Exception | None = None
         for attempt in range(4):
@@ -352,6 +376,8 @@ def synthesize(text: str, voice_id: str, speed: float, wav_path: Path, work: Pat
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(output), "-af", trim_filter, "-ac", "1", "-ar", "24000", str(wav_path)],
             check=True, timeout=120,
         )
+        if wav_path.is_file() and wav_path.stat().st_size > 1000:
+            _cache_put(wav_path, cached)
     elif voice_id == "silma:reference":
         # Explicit consent for the supplied reference is required in deployment policy.
         from silma_tts.api import SilmaTTS

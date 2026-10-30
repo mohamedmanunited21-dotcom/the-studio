@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -32,6 +34,11 @@ class GenerateRequest(TextPayload):
     effect_gain: float = Field(default=0.1, ge=0, le=0.4)
     effect_offset_ms: int = Field(default=0, ge=0, le=600000)
     exact_pauses: bool = Field(default=False)
+    # Music plays alone this long before the first word (radio-style intro) and after the last one.
+    music_intro_ms: int = Field(default=0, ge=0, le=15000)
+    music_outro_ms: int = Field(default=2500, ge=0, le=15000)
+    # Final loudness: podcast -16 LUFS, youtube -14, broadcast -23 (EBU R128), off = engine level.
+    loudness: Literal["podcast", "youtube", "broadcast", "off"] = "podcast"
     
     @field_validator("text")
     @classmethod
