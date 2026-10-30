@@ -1,0 +1,694 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { AudioLines, BookOpenText, Check, Clock3, CloudDownload, Compass, Download, ExternalLink, Globe, Headphones, Library, LoaderCircle, MicVocal, Music2, PauseCircle, Play, PlusCircle, Search, Settings2, SlidersHorizontal, Sparkles, Upload, Volume2, WandSparkles } from "lucide-react";
+import { API, AudioAsset, ExternalLibraryInfo, JobResult, LibrarySearchResponse, RemoteAudioItem, StyleResult, Voice, callApi } from "../lib/api";
+
+const INITIAL_TEXT = "في قلب السودان، تبدأ حكاية الذهب الأبيض. تمتد حقول السمسم تحت أشعة الشمس، ويحمل المزارعون أحلامهم إلى موسم حصاد جديد.\n\nهنا تلتقي الأرض بالأمل، وتبدأ رحلة من الحقل إلى العالم.";
+
+const QUICK_SEARCH_TAGS = ["مطر", "رعد", "أمواج بحر", "رياح", "عصافير", "نار وحطب", "خيل", "خطوات", "جرس", "ساعة", "تصفيق", "مقهى", "غابة", "بيانو", "عود", "ناي", "طبول", "سينمائي", "حزين", "حماسي"];
+
+type AppMode = "idle" | "working" | "ready" | "error";
+
+export default function Studio() {
+  const [original, setOriginal] = useState(INITIAL_TEXT);
+  const [edited, setEdited] = useState(INITIAL_TEXT);
+  const [voices, setVoices] = useState<Voice[]>([]);
+  const [assets, setAssets] = useState<AudioAsset[]>([]);
+  const [voice, setVoice] = useState("edge:ar-SA-HamedNeural");
+  const [speed, setSpeed] = useState(1);
+  const [sentencePause, setSentencePause] = useState(380);
+  const [commaPause, setCommaPause] = useState(180);
+  const [paragraphPause, setParagraphPause] = useState(850);
+  const [musicId, setMusicId] = useState("none");
+  const [effectId, setEffectId] = useState("none");
+  const [musicGain, setMusicGain] = useState(0.18);
+  const [effectGain, setEffectGain] = useState(0.1);
+  const [effectOffset, setEffectOffset] = useState(0);
+  const [glossaryText, setGlossaryText] = useState("");
+  const [style, setStyle] = useState<StyleResult | null>(null);
+  const [notice, setNotice] = useState("");
+  const [job, setJob] = useState<JobResult | null>(null);
+  const [mode, setMode] = useState<AppMode>("idle");
+  const [busyAction, setBusyAction] = useState("");
+  const [health, setHealth] = useState("");
+  const [previewState, setPreviewState] = useState<"idle" | "loading" | "playing">("idle");
+  const [previewError, setPreviewError] = useState("");
+  const previewAudio = useRef<HTMLAudioElement | null>(null);
+
+  // Sound Library state
+  const [libraryMode, setLibraryMode] = useState<"local" | "online">("local");
+  const [selectedCategory, setSelectedCategory] = useState<string>("الكل");
+  const [localFilter, setLocalFilter] = useState<string>("");
+  const [onlineQuery, setOnlineQuery] = useState<string>("مطر");
+  const [onlineProvider, setOnlineProvider] = useState<"all" | "pixabay" | "freesound" | "bbc" | "mixkit" | "zapsplat" | "ende" | "chosic" | "wikimedia">("all");
+  const [onlineResults, setOnlineResults] = useState<RemoteAudioItem[]>([]);
+  const [externalDirs, setExternalDirs] = useState<ExternalLibraryInfo[]>([]);
+  const [searchingOnline, setSearchingOnline] = useState<boolean>(false);
+  const [importingId, setImportingId] = useState<string>("");
+  const [customUrl, setCustomUrl] = useState<string>("");
+  const [customLabel, setCustomLabel] = useState<string>("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadLabel, setUploadLabel] = useState<string>("");
+  const libraryRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    async function init() {
+      try {
+        const [v, a, h] = await Promise.all([
+          callApi<{voices: Voice[]}>("/api/voices"),
+          callApi<{assets: AudioAsset[]}>("/api/assets"),
+          callApi<{status: string; espeak_ng: boolean}>("/api/health"),
+        ]);
+        setVoices(v.voices);
+        setAssets(a.assets);
+        const preferred = v.voices.find(item => item.natural) || v.voices[0];
+        if (preferred) setVoice(preferred.id);
+        setHealth(v.voices.some(item => item.natural) ? "الأصوات العصبية الطبيعية متاحة" : (h.espeak_ng ? "محرك الصوت المحلي متاح" : "لا يوجد محرك محلي؛ تحقق من الخادم"));
+      } catch (error) {
+        setNotice(`تعذر الاتصال بالخادم: ${error instanceof Error ? error.message : "خطأ"}`);
+        setHealth("الخادم غير متصل");
+      }
+    }
+    void init();
+  }, []);
+
+  useEffect(() => {
+    if (!job || job.status === "completed" || job.status === "failed") return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const next = await callApi<JobResult>(`/api/jobs/${job.job_id}`);
+        if (cancelled) return;
+        setJob(next);
+        if (next.status === "completed") { setMode("ready"); setNotice(`تم توليد ${next.segments ?? 0} مقاطع صوتية، المدة ${next.duration_seconds ?? 0} ثانية.`); }
+        if (next.status === "failed") { setMode("error"); setNotice(next.error || "فشل التوليد"); }
+      } catch (e) {
+        if (!cancelled) { setMode("error"); setNotice(e instanceof Error ? e.message : "خطأ"); }
+      }
+    };
+    const handle = window.setInterval(() => void poll(), 1200);
+    void poll();
+    return () => { cancelled = true; window.clearInterval(handle); };
+  }, [job?.job_id, job?.status]);
+
+  function parseGlossary(): Record<string, string> | undefined {
+    const pairs = glossaryText.split("\n").map(line => line.split("=").map(part => part.trim())).filter(p => p.length === 2 && p[0] && p[1]);
+    return pairs.length ? Object.fromEntries(pairs) : undefined;
+  }
+
+  function stopPreview() {
+    previewAudio.current?.pause();
+    previewAudio.current = null;
+    setPreviewState("idle");
+  }
+
+  async function onPreviewVoice() {
+    if (previewState !== "idle") { stopPreview(); return; }
+    setPreviewState("loading"); setPreviewError("");
+    try {
+      const sample = (edited.trim().split(/[.؟!\n]/)[0] || "").slice(0, 140) || "مرحبًا بكم في استوديو الصوت العربي";
+      const started = await callApi<JobResult>("/api/generate", {
+        text: sample, voice, speed,
+        comma_pause_ms: commaPause, sentence_pause_ms: sentencePause, paragraph_pause_ms: paragraphPause,
+        music_id: "none", effect_id: "none", music_gain: 0, effect_gain: 0, effect_offset_ms: 0, glossary: parseGlossary(),
+      });
+      let result = started;
+      for (let i = 0; i < 60 && result.status !== "completed" && result.status !== "failed"; i++) {
+        await new Promise(r => setTimeout(r, 700));
+        result = await callApi<JobResult>(`/api/jobs/${started.job_id}`);
+      }
+      if (result.status !== "completed") throw new Error(result.error || "تعذرت تجربة الصوت");
+      const audio = new Audio(`${API}/api/jobs/${started.job_id}/preview`);
+      previewAudio.current = audio;
+      audio.onended = () => { previewAudio.current = null; setPreviewState("idle"); };
+      audio.onerror = () => { previewAudio.current = null; setPreviewState("idle"); setPreviewError("تعذر تشغيل المعاينة"); };
+      await audio.play();
+      setPreviewState("playing");
+    } catch (e) {
+      setPreviewState("idle");
+      setPreviewError(e instanceof Error ? e.message : "تعذرت تجربة الصوت");
+    }
+  }
+
+  async function onDiacritize() {
+    setBusyAction("diacritize");
+    try {
+      const result = await callApi<{text: string; mode: string; warning: string}>("/api/diacritize", { text: original, glossary: parseGlossary() });
+      setEdited(result.text);
+      setNotice(result.warning);
+    } catch (e) { setNotice(e instanceof Error ? e.message : "تعذر التشكيل"); }
+    finally { setBusyAction(""); }
+  }
+
+  async function onAnalyze() {
+    setBusyAction("analyze");
+    try {
+      const result = await callApi<StyleResult>("/api/style", {text: edited});
+      setStyle(result);
+      setMusicId(result.music_id);
+      setNotice(result.explanation);
+    } catch (e) { setNotice(e instanceof Error ? e.message : "فشل التحليل"); }
+    finally { setBusyAction(""); }
+  }
+
+  async function onGenerate() {
+    setBusyAction("generate"); setMode("working"); setNotice(""); setJob(null);
+    try {
+      const result = await callApi<JobResult>("/api/generate", {
+        text: edited, voice, speed,
+        comma_pause_ms: commaPause, sentence_pause_ms: sentencePause, paragraph_pause_ms: paragraphPause,
+        music_id: musicId, effect_id: effectId,
+        music_gain: musicGain, effect_gain: effectGain,
+        effect_offset_ms: Math.round(effectOffset * 1000), glossary: parseGlossary(),
+      });
+      setJob(result);
+      setNotice("بدأ الخادم توليد التسجيل الحقيقي وتجهيز الموسيقى والمؤثرات.");
+    } catch (e) { setMode("error"); setNotice(e instanceof Error ? e.message : "تعذر التوليد"); }
+    finally { setBusyAction(""); }
+  }
+
+  async function onSearchOnline(queryOverride?: string, providerOverride?: "all" | "pixabay" | "freesound" | "bbc" | "mixkit" | "zapsplat" | "ende" | "chosic" | "wikimedia") {
+    const q = (queryOverride ?? onlineQuery).trim();
+    const prov = providerOverride ?? onlineProvider;
+    if (queryOverride !== undefined) setOnlineQuery(queryOverride);
+    if (providerOverride !== undefined) setOnlineProvider(providerOverride);
+    setSearchingOnline(true);
+    try {
+      const res = await callApi<LibrarySearchResponse>(`/api/library/search?q=${encodeURIComponent(q || "مطر")}&provider=${encodeURIComponent(prov)}`);
+      setOnlineResults(res.results);
+      if (res.directories?.length) setExternalDirs(res.directories);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "تعذر البحث في المكتبة العالمية");
+    } finally {
+      setSearchingOnline(false);
+    }
+  }
+
+  async function onImportRemote(url: string, label: string, kind: "music" | "effect", idKey: string) {
+    setImportingId(idKey);
+    try {
+      const res = await callApi<{status: string; asset: AudioAsset}>("/api/library/import", {
+        url, label, kind, category: "مستوردة (CC0)",
+      });
+      const updated = await callApi<{assets: AudioAsset[]}>("/api/assets");
+      setAssets(updated.assets);
+      if (kind === "music") setMusicId(res.asset.id);
+      else setEffectId(res.asset.id);
+      setNotice(`تم استيراد «${res.asset.label}» وتفعيله بنجاح في مشروعك.`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "فشل استيراد الملف الصوتي");
+    } finally {
+      setImportingId("");
+    }
+  }
+
+  async function onUploadLocalFile(kind: "music" | "effect") {
+    if (!uploadFile) return;
+    const idKey = `upload_${kind}`;
+    setImportingId(idKey);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("تعذر قراءة الملف الصوتي"));
+        reader.readAsDataURL(uploadFile);
+      });
+      const defaultTitle = uploadFile.name.replace(/\.[^/.]+$/, "");
+      const res = await callApi<{status: string; asset: AudioAsset}>("/api/library/upload", {
+        filename: uploadFile.name,
+        label: uploadLabel.trim() || defaultTitle,
+        kind,
+        category: "ملفات مرفوعة (Pixabay / Chosic / Ende)",
+        data_b64: dataBase64,
+      });
+      const updated = await callApi<{assets: AudioAsset[]}>("/api/assets");
+      setAssets(updated.assets);
+      if (kind === "music") setMusicId(res.asset.id);
+      else setEffectId(res.asset.id);
+      setUploadFile(null);
+      setUploadLabel("");
+      setNotice(`تم رفع واستيراد «${res.asset.label}» وتفعيله بنجاح في مشروعك.`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "فشل رفع الملف الصوتي");
+    } finally {
+      setImportingId("");
+    }
+  }
+
+  function scrollToLibrary(modeToOpen?: "local" | "online") {
+    if (modeToOpen) {
+      setLibraryMode(modeToOpen);
+      if (modeToOpen === "online" && onlineResults.length === 0) {
+        void onSearchOnline(onlineQuery, onlineProvider);
+      }
+    }
+    libraryRef.current?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  useEffect(() => {
+    const q = localFilter.trim();
+    if (q.length < 2) return;
+    const timer = window.setTimeout(() => {
+      void onSearchOnline(q, onlineProvider);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [localFilter]);
+
+  const done = mode === "ready" && job?.job_id;
+  const disabled = mode === "working" || busyAction !== "";
+  const music = assets.filter(a => a.kind === "music");
+  const effects = assets.filter(a => a.kind === "effect");
+  const categories = ["الكل", ...Array.from(new Set(assets.map(a => a.category || "عام")))];
+  const LOCAL_SYNONYMS: Record<string, string[]> = {
+    "حزين": ["تأمل", "هدوء", "دراما", "ناي", "كلاسيكي", "ليل"],
+    "حزينة": ["تأمل", "هدوء", "دراما", "ناي", "كلاسيكي"],
+    "حزن": ["تأمل", "هدوء", "دراما", "ناي"],
+    "فرح": ["إشراقة", "احتفالي", "أمل", "سعيد"],
+    "سعيد": ["إشراقة", "احتفالي", "أمل"],
+    "حماسي": ["حماس", "ملحمي", "طبول", "إيقاع", "سينمائي"],
+    "هادئ": ["هادئة", "هدوء", "تأمل", "بيانو", "نسيم"],
+    "موسيقى": ["موسيقى", "بيانو", "عود", "ناي", "كلاسيكي", "وثائقي"],
+  };
+  const filteredLocalAssets = assets.filter(a => {
+    const matchesCat = selectedCategory === "الكل" || (a.category || "عام") === selectedCategory;
+    const q = localFilter.trim();
+    if (!q) return matchesCat;
+    const terms = [q, ...(LOCAL_SYNONYMS[q] || [])];
+    const blob = `${a.label} ${a.category || ""}`;
+    const matchesSearch = terms.some(t => blob.includes(t));
+    return matchesCat && matchesSearch;
+  });
+
+  return <div className="app-shell">
+    <aside className="rail">
+      <div className="brand-mark"><AudioLines size={23}/></div>
+      <div className="rail-icon rail-selected" title="الاستوديو" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><MicVocal size={21}/></div>
+      <div className="rail-icon" title="مكتبة المؤثرات المجانية" onClick={() => scrollToLibrary("local")}><Music2 size={21}/></div>
+      <div className="rail-icon" title="البحث العالمي المجاني CC0" onClick={() => scrollToLibrary("online")}><Globe size={21}/></div>
+      <div className="rail-icon" title="الإعدادات"><Settings2 size={21}/></div>
+      <div className="rail-spacer"/><span className="rail-caption">MVP</span>
+    </aside>
+    <div className="app-main">
+      <header className="topbar">
+        <div><div className="topline">ARABIC AI VOICE STUDIO <span className="separator">/</span> مساحة العمل</div><h1>استوديو الصوت العربي <span>الذكي</span></h1></div>
+        <div className="server-tag"><span className="server-dot"/>{health || "جاري فحص الخادم"}</div>
+      </header>
+      <main className="workspace">
+        <section className="hero">
+          <div className="eyebrow"><Sparkles size={14}/> إنتاج صوتي باللغة العربية</div>
+          <h2>من الكلمات إلى تجربة صوتية متكاملة.</h2>
+          <p>حرّر النص، اضبط التشكيل والوقفات، واختر صوتًا وموسيقى ومؤثرات من مكتبة ضخمة مجانية بدون حقوق نشر (CC0). ثم أنشئ ملفك بصيغتي WAV وMP3.</p>
+          <div className="hero-chips">
+            <span>RTL أصيل</span>
+            <span>أصوات بشرية طبيعية</span>
+            <span onClick={() => scrollToLibrary("local")} style={{cursor: "pointer"}}>{assets.length} مؤثر وموسيقى مجانية CC0</span>
+            <span onClick={() => scrollToLibrary("online")} style={{cursor: "pointer"}}>ربط مباشر بمكتبة CC0 العالمية</span>
+          </div>
+        </section>
+        <div className="columns">
+          <div className="editor-column">
+            <section className="panel">
+              <div className="panel-header"><div><div className="section-index">01 / النص</div><h3><BookOpenText size={19}/> محرر النص العربي</h3></div><span className="mini-stat">{original.length} حرف</span></div>
+              <label htmlFor="original" className="field-label">النص الأصلي</label>
+              <textarea id="original" className="text-editor" value={original} maxLength={6000} onChange={e=>{const value=e.target.value;setEdited(prev=>prev===original?value:prev);setOriginal(value);setMode("idle");setJob(null)}} placeholder="ضع النص العربي هنا..." />
+              <div className="action-row"><button type="button" className="btn btn-secondary" disabled={disabled || !original.trim()} onClick={()=>void onDiacritize()}><WandSparkles size={16}/>{busyAction==="diacritize"?"جاري التشكيل":"اقتراح التشكيل"}</button><button type="button" className="btn btn-outline" disabled={disabled || !edited.trim()} onClick={()=>void onAnalyze()}><Sparkles size={16}/>{busyAction==="analyze"?"جاري التحليل":"اقتراح الإلقاء"}</button></div>
+              <div className="divider-line"/>
+              <div className="field-heading"><label htmlFor="edited" className="field-label">النص النهائي الذي سيُقرأ</label><span>قابل للتعديل يدويًا</span></div>
+              <textarea id="edited" className="text-editor vocalized" value={edited} maxLength={6000} onChange={e=>{setEdited(e.target.value); setMode("idle"); setJob(null)}} placeholder="راجع التشكيل هنا قبل التوليد" />
+              <label htmlFor="glossary" className="field-label">قاموس النطق المخصص (سطر لكل كلمة: كلمة=النطق المشكول)</label><textarea id="glossary" className="text-editor" rows={3} value={glossaryText} onChange={e=>setGlossaryText(e.target.value)} placeholder="سمسم=سِمْسِم" />
+              <div className="help"><Check size={15}/> علامات التشكيل المكتوبة يدويًا تبقى محفوظة أثناء التشكيل المحدود. الأرقام تُحوَّل إلى كلمات عند اقتراح التشكيل وعند التوليد. تعديل النص الأصلي لا يمسح النص النهائي بعد أن تعدّله أو تشكّله. افصل الفقرات بسطر فارغ.</div>
+            </section>
+            <section className="panel">
+              <div className="panel-header"><div><div className="section-index">02 / خيارات الصوت</div><h3><SlidersHorizontal size={19}/> ضبط الصوت والوقفات</h3></div></div>
+              <div className="two-fields">
+                <div className="field"><label htmlFor="voice">الصوت</label><select id="voice" value={voice} onChange={e=>{stopPreview();setVoice(e.target.value)}}>{voices.length ? voices.map(v=><option key={v.id} value={v.id}>{v.label}</option>) : <option value="">لا تتوفر أصوات</option>}</select><button type="button" className="btn btn-secondary voice-preview" disabled={!voices.length || (previewState === "idle" && busyAction !== "")} onClick={()=>void onPreviewVoice()}>{previewState==="loading" ? <LoaderCircle size={16} className="spin"/> : previewState==="playing" ? <PauseCircle size={16}/> : <Volume2 size={16}/>}{previewState==="loading" ? "جاري تحضير المعاينة..." : previewState==="playing" ? "إيقاف المعاينة" : "تجربة صوت المعلّق"}</button>{previewError && <small className="preview-error">{previewError}</small>}</div>
+                <div className="field"><label htmlFor="speed">سرعة الإلقاء <strong>{speed.toFixed(2)}×</strong></label><input id="speed" type="range" min="0.7" max="1.4" step="0.05" value={speed} onChange={e=>setSpeed(Number(e.target.value))}/></div>
+                <div className="field"><label htmlFor="commaPause">وقفات الفواصل <strong>{commaPause} ms</strong></label><input id="commaPause" type="range" min="0" max="1200" step="25" value={commaPause} onChange={e=>setCommaPause(Number(e.target.value))}/></div>
+                <div className="field"><label htmlFor="sentencePause">وقفات الجمل <strong>{sentencePause} ms</strong></label><input id="sentencePause" type="range" min="0" max="2000" step="50" value={sentencePause} onChange={e=>setSentencePause(Number(e.target.value))}/></div>
+                <div className="field"><label htmlFor="paragraphPause">وقفات الفقرات <strong>{paragraphPause} ms</strong></label><input id="paragraphPause" type="range" min="0" max="4000" step="50" value={paragraphPause} onChange={e=>setParagraphPause(Number(e.target.value))}/></div>
+              </div>
+              {style && <div className="style-result"><Sparkles size={17}/><div><b>{style.name}</b><small>اقتراح أسلوبي فقط — المحرك المحلي لا ينفّذ المشاعر فعليًا.</small></div></div>}
+            </section>
+          </div>
+          <div className="controls-column">
+            <section className="panel">
+              <div className="panel-header">
+                <div><div className="section-index">03 / التصميم الصوتي</div><h3><Music2 size={19}/> الموسيقى والمؤثرات ({assets.length})</h3></div>
+                <button type="button" className="btn btn-secondary" style={{padding: "7px 13px", fontSize: "11.5px"}} onClick={() => scrollToLibrary("online")}><Globe size={14}/> تصفح المكتبة المجانية</button>
+              </div>
+              <div className="field"><label htmlFor="music">الخلفية الموسيقية ({music.length} مقاطع مجانية)</label><select id="music" value={musicId} onChange={e=>setMusicId(e.target.value)}><option value="none">بدون موسيقى</option>{music.map(a=><option key={a.id} value={a.id}>{a.label} — ({a.category || "موسيقى"})</option>)}</select></div>
+              {musicId!=="none" && <><div className="field slider-box"><label htmlFor="musicGain">مستوى الموسيقى <strong>{Math.round(musicGain*100)}%</strong></label><input id="musicGain" type="range" min="0" max="0.6" step="0.02" value={musicGain} onChange={e=>setMusicGain(Number(e.target.value))}/></div><audio className="asset-player" controls src={`${API}/api/assets/${musicId}/preview`}/></>}
+              <div className="divider-line"/>
+              <div className="field"><label htmlFor="effect">الأجواء والمؤثرات ({effects.length} مؤثر مجاني)</label><select id="effect" value={effectId} onChange={e=>setEffectId(e.target.value)}><option value="none">بدون مؤثرات</option>{effects.map(a=><option key={a.id} value={a.id}>{a.label} — ({a.category || "مؤثرات"})</option>)}</select></div>
+              {effectId!=="none" && <><div className="field slider-box"><label htmlFor="effectGain">مستوى المؤثر <strong>{Math.round(effectGain*100)}%</strong></label><input id="effectGain" type="range" min="0" max="0.4" step="0.02" value={effectGain} onChange={e=>setEffectGain(Number(e.target.value))}/></div><div className="field slider-box"><label htmlFor="effectOffset">بداية دخول المؤثر <strong>{effectOffset.toFixed(1)} ث</strong></label><input id="effectOffset" type="range" min="0" max="120" step="0.5" value={effectOffset} onChange={e=>setEffectOffset(Number(e.target.value))}/></div><audio className="asset-player" controls src={`${API}/api/assets/${effectId}/preview`}/></>}
+              <p className="licence-caption">جميع المقاطع المدمجة والمستوردة مرخصة ضمن الملكية العامة (CC0 / Public Domain) بدون أي رسوم أو حقوق نشر.</p>
+            </section>
+            <section className="panel production-panel">
+              <div className="panel-header"><div><div className="section-index">04 / الإنتاج</div><h3><Headphones size={19}/> معاينة وتصدير</h3></div></div>
+              <div className="timeline-fake"><div className="ruler"><Clock3 size={14}/> تصور للمسارات (ليس محررًا تفاعليًا)</div><div className="track"><span><MicVocal size={15}/> الصوت</span><div className="wave"><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/></div></div><div className="track"><span><Music2 size={15}/> الموسيقى</span><div className="wave slim"><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/></div></div></div>
+              <button className="btn btn-primary render-button" type="button" onClick={()=>void onGenerate()} disabled={disabled || !edited.trim() || !voices.length}>{mode==="working" || busyAction==="generate" ? <LoaderCircle size={19} className="spin"/>:<Play size={19}/>} {mode==="working"?"جاري إنشاء التسجيل...":"إنشاء الصوت النهائي"}</button>
+              {notice && <div role="status" className={`notice ${mode==="error"?"notice-error":""}`}>{notice}</div>}
+              {done && <div className="result"><div className="success-label"><Check size={16}/> التسجيل جاهز — {job?.duration_seconds} ثانية</div><audio controls className="output-player" src={`${API}/api/jobs/${job.job_id}/preview`}/><div className="download-actions"><a className="btn btn-secondary" href={`${API}/api/download/${job.job_id}/mp3`}><Download size={16}/> MP3</a><a className="btn btn-outline" href={`${API}/api/download/${job.job_id}/wav`}><Download size={16}/> WAV</a></div></div>}
+              <div className="warning-small"><Volume2 size={15}/> الأصوات العصبية الطبيعية مفعّلة افتراضيًا؛ كما يتوفر محرك eSpeak NG المحلي للعمل دون اتصال.</div>
+            </section>
+          </div>
+        </div>
+
+        {/* Section 05: Huge Free CC0 Sound Effects & Music Library */}
+        <section ref={libraryRef} id="sound-library" className="panel library-panel">
+          <div className="panel-header">
+            <div>
+              <div className="section-index">05 / المكتبة الصوتية المفتوحة (CC0 — بدون حقوق نشر أو رسوم)</div>
+              <h3><Library size={19}/> مكتبة المؤثرات الصوتية والموسيقى المجانية</h3>
+            </div>
+            <div className="action-row" style={{marginTop: 0}}>
+              <button type="button" className={`chip-btn ${libraryMode === "local" ? "active" : ""}`} onClick={() => setLibraryMode("local")}>
+                <Music2 size={14} style={{marginLeft: 5, verticalAlign: "middle"}}/> المكتبة المدمجة الجاهزة ({assets.length})
+              </button>
+              <button type="button" className={`chip-btn ${libraryMode === "online" ? "active" : ""}`} onClick={() => { setLibraryMode("online"); if (onlineResults.length === 0) void onSearchOnline(onlineQuery); }}>
+                <Globe size={14} style={{marginLeft: 5, verticalAlign: "middle"}}/> البحث في المنصات العالمية (Pixabay + Freesound + BBC + 8 منصات)
+              </button>
+            </div>
+          </div>
+
+          {libraryMode === "local" ? (
+            <>
+              <div className="search-bar">
+                <input
+                  type="text"
+                  className="search-input"
+                  value={localFilter}
+                  onChange={e => setLocalFilter(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === "Enter" && localFilter.trim()) {
+                      void onSearchOnline(localFilter.trim(), onlineProvider);
+                    }
+                  }}
+                  placeholder="ابحث في المكتبة المدمجة والمنصات العالمية معًا (مثال: حزين، مطر، رعد، وثائقي، خيل، مقهى، جرس...)"
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={searchingOnline}
+                  onClick={() => {
+                    const q = localFilter.trim() || onlineQuery;
+                    void onSearchOnline(q, onlineProvider);
+                  }}
+                >
+                  {searchingOnline ? <LoaderCircle size={16} className="spin"/> : <Search size={16}/>}
+                  {searchingOnline ? "جاري البحث..." : "بحث شامل (مدمج + 8 منصات عالمية)"}
+                </button>
+              </div>
+              <div className="library-tabs">
+                {categories.map(cat => (
+                  <button key={cat} type="button" className={`chip-btn ${selectedCategory === cat ? "active" : ""}`} onClick={() => setSelectedCategory(cat)}>
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              {filteredLocalAssets.length > 0 && (
+                <div className="library-grid">
+                  {filteredLocalAssets.map(item => {
+                    const isSelected = (item.kind === "music" && musicId === item.id) || (item.kind === "effect" && effectId === item.id);
+                    return (
+                      <div key={item.id} className={`sound-card ${isSelected ? "selected-card" : ""}`}>
+                        <div className="sound-card-top">
+                          <div>
+                            <div className="sound-card-title">{item.label}</div>
+                            <small style={{color: "#667090", fontSize: "11px"}}>{item.category || (item.kind === "music" ? "موسيقى" : "مؤثر")}</small>
+                          </div>
+                          <span className="sound-badge cc0">CC0 مجاني</span>
+                        </div>
+                        <audio className="asset-player" controls preload="none" src={`${API}/api/assets/${item.id}/preview`} />
+                        <div className="sound-actions">
+                          <button
+                            type="button"
+                            className={`btn ${isSelected ? "btn-primary" : "btn-secondary"}`}
+                            onClick={() => {
+                              if (item.kind === "music") {
+                                setMusicId(isSelected ? "none" : item.id);
+                                setNotice(isSelected ? "تم إلغاء الخلفية الموسيقية." : `تم اختيار الخلفية الموسيقية: ${item.label}`);
+                              } else {
+                                setEffectId(isSelected ? "none" : item.id);
+                                setNotice(isSelected ? "تم إلغاء المؤثر الصوتي." : `تم اختيار المؤثر الصوتي: ${item.label}`);
+                              }
+                            }}
+                          >
+                            <Check size={14}/> {isSelected ? "مُفعّل حاليًا (إلغاء)" : (item.kind === "music" ? "تعيين كخلفية موسيقية" : "تعيين كمؤثر صوتي")}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {localFilter.trim().length >= 2 && (
+                <div style={{marginTop: "16px"}}>
+                  <div className="field-heading">
+                    <label className="field-label">
+                      🌐 نتائج البحث المباشر من المنصات العالمية (Pixabay + Freesound + BBC + Mixkit + ZapSplat + Ende + Chosic) عن «{localFilter.trim()}»
+                    </label>
+                    <span>{searchingOnline ? "جاري الجلب من المنصات..." : `${onlineResults.length} نتيجة جاهزة للاستماع والاستيراد`}</span>
+                  </div>
+                  {searchingOnline && onlineResults.length === 0 ? (
+                    <div className="help"><LoaderCircle size={16} className="spin"/> جاري البحث في 8 منصات عالمية مجانية عن «{localFilter.trim()}»...</div>
+                  ) : onlineResults.length > 0 ? (
+                    <div className="library-grid">
+                      {onlineResults.map(item => {
+                        const streamSrc = item.url.startsWith("/") ? `${API}${item.url}` : item.url;
+                        return (
+                          <div key={item.id} className="sound-card">
+                            <div className="sound-card-top">
+                              <div>
+                                <div className="sound-card-title">{item.title}</div>
+                                <small style={{color: "#667090", fontSize: "11px"}}>
+                                  {item.source} {item.size_kb ? `• ${item.size_kb} KB` : ""} {item.duration_seconds ? `• ${item.duration_seconds}s` : ""}
+                                </small>
+                              </div>
+                              <span className="sound-badge cc0">{item.license}</span>
+                            </div>
+                            <audio className="asset-player" controls preload="none" src={streamSrc} />
+                            <div className="sound-actions">
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={importingId !== ""}
+                                onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx")}
+                              >
+                                {importingId === item.id + "_fx" ? <LoaderCircle size={14} className="spin"/> : <CloudDownload size={14}/>}
+                                استيراد كمؤثر
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-outline"
+                                disabled={importingId !== ""}
+                                onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg")}
+                              >
+                                {importingId === item.id + "_bg" ? <LoaderCircle size={14} className="spin"/> : <PlusCircle size={14}/>}
+                                استيراد كموسيقى
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="cat-pills" style={{marginBottom: "4px"}}>
+                {([
+                  { id: "all", label: "🌐 كل المنصات المربوطة (8 منصات)" },
+                  { id: "pixabay", label: "🔊 Pixabay (90,000+ مؤثر)" },
+                  { id: "freesound", label: "🎧 Freesound.org (650,000+ مؤثر)" },
+                  { id: "bbc", label: "🎙️ BBC Sound Effects (33,000+ مؤثر)" },
+                  { id: "mixkit", label: "🎚️ Mixkit.co (مؤثرات مجانية)" },
+                  { id: "zapsplat", label: "⚡ ZapSplat (150,000+ مؤثر)" },
+                  { id: "ende", label: "🎬 Ende.app (مؤثرات سينمائية)" },
+                  { id: "chosic", label: "🎵 Chosic.com (مؤثرات وموسيقى)" },
+                  { id: "wikimedia", label: "📚 Wikimedia Commons (CC0)" },
+                ] as const).map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`cat-pill ${onlineProvider === p.id ? "active" : ""}`}
+                    onClick={() => void onSearchOnline(onlineQuery, p.id)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="search-bar">
+                <input
+                  type="text"
+                  className="search-input"
+                  value={onlineQuery}
+                  onChange={e => setOnlineQuery(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Enter") void onSearchOnline(); }}
+                  placeholder="ابحث بالعربية أو الإنجليزية في Pixabay و Freesound و BBC و Mixkit و ZapSplat و Ende و Chosic و Wikimedia..."
+                />
+                <button type="button" className="btn btn-primary" disabled={searchingOnline} onClick={() => void onSearchOnline()}>
+                  {searchingOnline ? <LoaderCircle size={16} className="spin"/> : <Search size={16}/>}
+                  {searchingOnline ? "جاري البحث..." : "بحث في المنصات المربوطة"}
+                </button>
+              </div>
+              <div className="quick-tags">
+                <span>بحث سريع:</span>
+                {QUICK_SEARCH_TAGS.map(tag => (
+                  <button key={tag} type="button" className="tag-pill" onClick={() => void onSearchOnline(tag)}>
+                    {tag}
+                  </button>
+                ))}
+              </div>
+
+              {onlineResults.length > 0 ? (
+                <div className="library-grid">
+                  {onlineResults.map(item => {
+                    const streamSrc = item.url.startsWith("/") ? `${API}${item.url}` : item.url;
+                    return (
+                      <div key={item.id} className="sound-card">
+                        <div className="sound-card-top">
+                          <div>
+                            <div className="sound-card-title">{item.title}</div>
+                            <small style={{color: "#667090", fontSize: "11px"}}>
+                              {item.source} {item.size_kb ? `• ${item.size_kb} KB` : ""} {item.duration_seconds ? `• ${item.duration_seconds}s` : ""}
+                            </small>
+                          </div>
+                          <span className="sound-badge cc0">{item.license}</span>
+                        </div>
+                        <audio className="asset-player" controls preload="none" src={streamSrc} />
+                        <div className="sound-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={importingId !== ""}
+                            onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx")}
+                          >
+                            {importingId === item.id + "_fx" ? <LoaderCircle size={14} className="spin"/> : <CloudDownload size={14}/>}
+                            استيراد كمؤثر
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            disabled={importingId !== ""}
+                            onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg")}
+                          >
+                            {importingId === item.id + "_bg" ? <LoaderCircle size={14} className="spin"/> : <PlusCircle size={14}/>}
+                            استيراد كموسيقى
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="help"><Compass size={16}/> اضغط على أحد وسوم البحث السريع أعلاه أو اختر المنصة (Chosic.com / Ende.app / Wikimedia CC0) للبحث المباشر والاستماع والاستيراد بضغطة واحدة.</div>
+              )}
+
+              <div className="divider-line"/>
+              <div className="field-heading">
+                <label className="field-label">رفع ملف صوتي من جهازك (من Pixabay أو Chosic أو Ende.app — بصيغة MP3 / WAV / OGG)</label>
+                <span>يُدمج فورًا في مكتبتك المحلية بدقة 24kHz WAV</span>
+              </div>
+              <div className="search-bar">
+                <input
+                  type="text"
+                  className="search-input"
+                  value={uploadLabel}
+                  onChange={e => setUploadLabel(e.target.value)}
+                  placeholder="اسم المؤثر أو الموسيقى (اختياري)"
+                  style={{maxWidth: "240px"}}
+                />
+                <input
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"
+                  className="search-input"
+                  onChange={e => setUploadFile(e.target.files?.[0] || null)}
+                  style={{padding: "8px 12px"}}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={!uploadFile || importingId !== ""}
+                  onClick={() => void onUploadLocalFile("effect")}
+                >
+                  {importingId === "upload_effect" ? <LoaderCircle size={15} className="spin"/> : <Upload size={15}/>}
+                  رفع كمؤثر صوتي
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={!uploadFile || importingId !== ""}
+                  onClick={() => void onUploadLocalFile("music")}
+                >
+                  {importingId === "upload_music" ? <LoaderCircle size={15} className="spin"/> : <PlusCircle size={15}/>}
+                  رفع كخلفية موسيقية
+                </button>
+              </div>
+
+              <div className="divider-line"/>
+              <div className="field-heading"><label className="field-label">أو استيراد مباشر عبر رابط صفحة أو ملف صوتي (من Chosic.com أو Ende.app أو رابط MP3/WAV مباشر)</label><span>يدعم روابط صفحات Chosic وملفات الصوت المباشرة</span></div>
+              <div className="search-bar">
+                <input
+                  type="text"
+                  className="search-input"
+                  value={customLabel}
+                  onChange={e => setCustomLabel(e.target.value)}
+                  placeholder="اسم المؤثر أو الموسيقى (مثال: صوت رياح قوية)"
+                  style={{maxWidth: "260px"}}
+                />
+                <input
+                  type="url"
+                  className="search-input"
+                  value={customUrl}
+                  onChange={e => setCustomUrl(e.target.value)}
+                  placeholder="رابط مباشر أو رابط صفحة من Chosic / Ende..."
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={!customUrl.trim() || importingId !== ""}
+                  onClick={() => void onImportRemote(customUrl.trim(), customLabel.trim() || "مؤثر خارجي مجاني", "effect", "custom_fx")}
+                >
+                  {importingId === "custom_fx" ? <LoaderCircle size={15} className="spin"/> : <CloudDownload size={15}/>}
+                  إضافة كمؤثر
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={!customUrl.trim() || importingId !== ""}
+                  onClick={() => void onImportRemote(customUrl.trim(), customLabel.trim() || "موسيقى خارجية مجانية", "music", "custom_bg")}
+                >
+                  {importingId === "custom_bg" ? <LoaderCircle size={15} className="spin"/> : <PlusCircle size={15}/>}
+                  إضافة كموسيقى
+                </button>
+              </div>
+
+              {externalDirs.length > 0 && (
+                <>
+                  <div className="field-heading" style={{marginTop: "14px"}}><label className="field-label">المنصات والمكتبات الصوتية العالمية المجانية المربوطة بالاستوديو</label></div>
+                  <div className="ext-dirs">
+                    {externalDirs.map(dir => (
+                      <div key={dir.name} className="ext-card">
+                        <b>{dir.name} <span className="sound-badge cc0">{dir.integrated ? "مربوط مباشرة" : "مرفق بالاستوديو"}</span></b>
+                        <small>{dir.description}</small>
+                        <small style={{color: "#15803d", fontWeight: 600}}>{dir.license}</small>
+                        <a href={dir.url} target="_blank" rel="noreferrer">فتح الموقع الرسمي <ExternalLink size={12}/></a>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </section>
+
+        <footer>Arabic AI Voice Studio — نسخة تطويرية محلية • مربوطة بمكتبات Chosic.com و Ende.app و Pixabay و Wikimedia CC0.</footer>
+      </main>
+    </div>
+  </div>;
+}

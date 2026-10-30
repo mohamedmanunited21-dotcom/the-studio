@@ -1,0 +1,20 @@
+[
+  {
+    "id": "custom_effect_80dab185",
+    "label": "مطر هادئ (Pixabay)",
+    "kind": "effect",
+    "category": "مستوردة (Pixabay)",
+    "file": "custom/custom_effect_80dab185.wav",
+    "license": "Free / CC0 Imported Audio",
+    "origin": "imported-cc0"
+  },
+  {
+    "id": "custom_effect_551e1813",
+    "label": "صوت مطر طبيعي (Chosic)",
+    "kind": "effect",
+    "category": "مستوردة (Chosic)",
+    "file": "custom/custom_effect_551e1813.wav",
+    "license": "Free / CC0 Imported Audio",
+    "origin": "imported-cc0"
+  }
+]

@@ -1,0 +1,16 @@
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+venv/
+.venv/
+outputs/
+*.mp3
+.DS_Store
+.next-public/
+outputs_public/
+scripts/bin/
+scripts/logs/
+scripts/public_url.txt

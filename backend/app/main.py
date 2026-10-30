@@ -1,0 +1,316 @@
+"""Local-development MVP. No authentication: never expose publicly unchanged."""
+from pathlib import Path
+import os
+import shutil
+import time
+import uuid
+import wave
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+
+from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse
+
+from .audio import ASSET_CATALOG, ASSETS, concat_audio, get_catalog, make_silence, render, run
+from .jobs import JobStore
+from .library import import_remote_audio, import_uploaded_audio, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
+from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
+from .schemas import GenerateRequest, ImportAssetRequest, TextPayload, UploadAssetRequest
+from .tts import available_voices
+
+app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
+app.add_middleware(CORSMiddleware, allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+DATA = Path(os.getenv("OUTPUT_DIR", "/tmp/voice-studio-outputs"))
+DATA.mkdir(parents=True, exist_ok=True)
+EXECUTOR = ThreadPoolExecutor(max_workers=2)
+JOBS = JobStore(DATA, ttl_seconds=int(float(os.getenv("JOB_TTL_HOURS", "24")) * 3600))
+
+
+# Public sharing mode: set PUBLIC_MODE=1 when the app is reachable by strangers (tunnel / hosting).
+# It removes everything that spends the owner's money or fetches arbitrary files for the visitor.
+PUBLIC_MODE = os.getenv("PUBLIC_MODE") == "1"
+TRUSTED_PROXIES = {p.strip() for p in os.getenv("TRUSTED_PROXIES", "127.0.0.1,::1,localhost").split(",") if p.strip()}
+RATE_LIMITS = {  # bucket -> (max requests, window seconds), per visitor
+    "generate": (int(os.getenv("RATE_GENERATE_PER_HOUR", "12")), 3600),
+    "text": (int(os.getenv("RATE_TEXT_PER_HOUR", "60")), 3600),
+    "search": (int(os.getenv("RATE_SEARCH_PER_HOUR", "40")), 3600),
+}
+_HITS: dict[tuple[str, str], deque] = defaultdict(deque)
+
+
+def _visitor(request: Request) -> str:
+    # Only trust proxy headers if the direct client IP is a known trusted proxy or loopback
+    client_ip = request.client.host if request.client else "unknown"
+    if PUBLIC_MODE and (client_ip in TRUSTED_PROXIES or client_ip in ("127.0.0.1", "::1", "localhost")):
+        for header in ("cf-connecting-ip", "x-forwarded-for"):
+            value = request.headers.get(header)
+            if value:
+                return value.split(",")[0].strip()
+    return client_ip
+
+
+def _limit(request: Request, bucket: str) -> None:
+    if not PUBLIC_MODE:
+        return
+    maximum, window = RATE_LIMITS[bucket]
+    now = time.monotonic()
+    hits = _HITS[(bucket, _visitor(request))]
+    while hits and now - hits[0] > window:
+        hits.popleft()
+    if len(hits) >= maximum:
+        raise HTTPException(429, "تجاوزتَ الحد المسموح في النسخة التجريبية. جرّب بعد قليل.")
+    hits.append(now)
+
+
+def _public_blocked() -> None:
+    if PUBLIC_MODE:
+        raise HTTPException(403, "هذه الميزة معطّلة في النسخة التجريبية العامة.")
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "ffmpeg": shutil.which("ffmpeg") is not None, "espeak_ng": shutil.which("espeak-ng") is not None, "voices": len(available_voices())}
+
+
+@app.get("/api/voices")
+def voices():
+    return {"voices": available_voices()}
+
+
+@app.get("/api/assets")
+def assets():
+    catalog = get_catalog()
+    return {
+        "assets": [
+            {
+                "id": x["id"],
+                "label": x["label"],
+                "kind": x["kind"],
+                "category": x.get("category", "عام"),
+                "license": x.get("license", "Project-generated audio; CC0 dedication (ملكية عامة مجانية)"),
+                "origin": x.get("origin", "procedural"),
+            }
+            for x in catalog
+        ]
+    }
+
+
+@app.get("/api/assets/{asset_id}/preview")
+def preview_asset(asset_id: str):
+    catalog = get_catalog()
+    asset = next((x for x in catalog if x["id"] == asset_id), None)
+    if not asset or not (ASSETS / asset["file"]).is_file():
+        raise HTTPException(404, "العنصر غير موجود")
+    return FileResponse(ASSETS / asset["file"], media_type="audio/wav")
+
+
+@app.get("/api/library/search")
+def search_library(request: Request, q: str = "مؤثرات", provider: str = "all"):
+    _limit(request, "search")
+    try:
+        return search_free_audio(q, provider=provider)
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300])
+
+
+@app.get("/api/config")
+def get_config():
+    return {
+        "public_mode": PUBLIC_MODE,
+        "exact_pauses_supported": True,
+        "max_segments": max_passages(),
+    }
+
+
+@app.get("/api/library/chosic/{track_id}/stream")
+def stream_chosic(track_id: str, request: Request):
+    _limit(request, "search")
+    try:
+        mp3_url = resolve_chosic_mp3(track_id)
+        return RedirectResponse(mp3_url)
+    except Exception as exc:
+        raise HTTPException(404, str(exc)[:200])
+
+
+@app.get("/api/library/pixabay/{slug}/stream")
+def stream_pixabay(slug: str, request: Request):
+    _limit(request, "search")
+    try:
+        mp3_url = resolve_pixabay_mp3(slug)
+        return RedirectResponse(mp3_url)
+    except Exception as exc:
+        raise HTTPException(404, str(exc)[:200])
+
+
+@app.post("/api/library/import")
+def import_library_item(payload: ImportAssetRequest):
+    _public_blocked()
+    try:
+        item = import_remote_audio(payload.url, payload.label, payload.kind, payload.category)
+        return {"status": "imported", "asset": item}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/library/upload")
+def upload_library_item(payload: UploadAssetRequest):
+    _public_blocked()
+    try:
+        item = import_uploaded_audio(payload.filename, payload.data_b64, payload.label, payload.kind, payload.category)
+        return {"status": "uploaded", "asset": item}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/diacritize")
+def diacritize_endpoint(payload: TextPayload, request: Request):
+    _limit(request, "text")
+    return diacritize(payload.text, payload.glossary)
+
+
+@app.post("/api/style")
+def style_endpoint(payload: TextPayload, request: Request):
+    _limit(request, "text")
+    return suggest_style(payload.text)
+
+
+def _worker(job_id: str, payload: GenerateRequest):
+    try:
+        JOBS.update(job_id, "processing")
+        JOBS.heartbeat(job_id)
+        result = render(payload, DATA / job_id, on_progress=lambda done, total: JOBS.set_progress(job_id, done / max(1, total)))
+        JOBS.update(job_id, "completed", duration_seconds=result["duration_seconds"], segments=result["segments"])
+    except Exception as exc:
+        JOBS.update(job_id, "failed", error=str(exc)[:350])
+
+
+@app.post("/api/generate", status_code=202)
+def generate(payload: GenerateRequest, request: Request):
+    _limit(request, "generate")
+    if not available_voices():
+        raise HTTPException(503, "لا يوجد محرك صوت مجهز. ثبّت eSpeak NG أو فعّل موصلًا آخر.")
+    if payload.voice not in {v["id"] for v in available_voices()}:
+        raise HTTPException(422, "الصوت المختار غير متاح")
+
+    # Pre-validate passages count and emptiness before accepting/queuing the job
+    passages = [
+        unit
+        for unit in split_with_cues(payload.text, lambda chunk: split_passages(apply_glossary(normalize_numbers(chunk), payload.glossary)))
+        if not is_silence(unit[1])
+    ]
+    if not passages:
+        raise HTTPException(422, "النص المطلوب توليده فارغ.")
+    if len(passages) > max_passages():
+        raise HTTPException(
+            422,
+            f"النص يحتوي على {len(passages)} مقطعًا، بينما الحد الأقصى لكل عملية هو {max_passages()} مقطعًا. يرجى تقسيم النص إلى نصوص أصغر.",
+        )
+
+    catalog = get_catalog()
+    valid_music = {"none"} | {x["id"] for x in catalog if x["kind"] == "music"}
+    valid_effects = {"none"} | {x["id"] for x in catalog if x["kind"] == "effect"}
+    if payload.music_id not in valid_music or payload.effect_id not in valid_effects:
+        raise HTTPException(422, "اختيار موسيقى أو مؤثر غير صالح")
+    JOBS.purge_expired()
+    jid = str(uuid.uuid4())
+    if not JOBS.create_if_capacity(jid, limit=2):
+        raise HTTPException(429, "هناك عمليتان قيد التنفيذ. حاول مجددًا بعد اكتمالهما.")
+    EXECUTOR.submit(_worker, jid, payload)
+    return {"job_id": jid, "status": "queued"}
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: uuid.UUID):
+    record = JOBS.get(str(job_id))
+    if not record:
+        raise HTTPException(404, "العملية غير موجودة")
+    return {"job_id": str(job_id), **record}
+
+
+@app.get("/api/jobs/{job_id}/preview")
+def preview_job(job_id: uuid.UUID):
+    job = JOBS.get(str(job_id))
+    if not job or job["status"] != "completed":
+        raise HTTPException(404, "التسجيل غير جاهز")
+    path = DATA / str(job_id) / "final.mp3"
+    if not path.is_file():
+        raise HTTPException(404, "التسجيل غير موجود")
+    return FileResponse(path, media_type="audio/mpeg", content_disposition_type="inline")
+
+
+@app.get("/api/download/{job_id}/{format}")
+def download(job_id: uuid.UUID, format: str):
+    if format not in ("wav", "mp3"):
+        raise HTTPException(400, "الصيغة غير مدعومة")
+    job = JOBS.get(str(job_id))
+    if not job or job["status"] != "completed":
+        raise HTTPException(404, "الملف غير جاهز")
+    path = DATA / str(job_id) / f"final.{format}"
+    if not path.is_file():
+        raise HTTPException(404, "الملف غير موجود")
+    return FileResponse(path, media_type="audio/wav" if format == "wav" else "audio/mpeg", filename=f"arabic-voice-{str(job_id)[:8]}.{format}")
+
+
+class MergeRequest(BaseModel):
+    job_ids: list[uuid.UUID] = Field(min_length=1, max_length=40)
+    gap_ms: int = Field(default=2000, ge=0, le=10000)
+
+
+@app.post("/api/merge")
+def merge_jobs(payload: MergeRequest, request: Request):
+    """Join finished recordings (for example the chapters of a book) into one file, in the order given."""
+    _limit(request, "generate")
+    sources: list[Path] = []
+    durations: list[float] = []
+    for job_id in payload.job_ids:
+        job = JOBS.get(str(job_id))
+        if not job or job["status"] != "completed":
+            raise HTTPException(404, f"التسجيل {str(job_id)[:8]} غير جاهز")
+        wav_path = DATA / str(job_id) / "final.wav"
+        if not wav_path.is_file():
+            raise HTTPException(404, f"ملف التسجيل {str(job_id)[:8]} غير موجود")
+        sources.append(wav_path)
+        durations.append(float(job.get("duration_seconds") or 0))
+
+    out_id = str(uuid.uuid4())
+    out_dir = DATA / out_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        pieces: list[Path] = []
+        starts: list[float] = []
+        elapsed = 0.0
+        gap = out_dir / "gap.wav"
+        if payload.gap_ms:
+            make_silence(gap, payload.gap_ms)
+        for index, src in enumerate(sources):
+            starts.append(round(elapsed, 2))
+            copy = out_dir / f"part{index:02}.wav"  # concat reads names relative to the output folder
+            shutil.copyfile(src, copy)
+            with wave.open(str(copy), "rb") as f:
+                length = f.getnframes() / f.getframerate()
+            elapsed += length
+            pieces.append(copy)
+            if payload.gap_ms and index < len(sources) - 1:
+                pieces.append(gap)
+                elapsed += payload.gap_ms / 1000
+        final_wav = out_dir / "final.wav"
+        concat_audio(pieces, final_wav)
+        run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(final_wav), "-codec:a", "libmp3lame", "-b:a", "192k", str(out_dir / "final.mp3")])
+        with wave.open(str(final_wav), "rb") as f:
+            total = round(f.getnframes() / f.getframerate(), 2)
+        for leftover in out_dir.glob("part*.wav"):
+            leftover.unlink()
+        gap.unlink(missing_ok=True)
+        (out_dir / "concat.txt").unlink(missing_ok=True)
+    except Exception as exc:
+        shutil.rmtree(out_dir, ignore_errors=True)
+        raise HTTPException(500, f"تعذّر دمج الفصول: {str(exc)[:200]}")
+    JOBS.create_completed(out_id, total, len(sources))
+    return {
+        "job_id": out_id,
+        "status": "completed",
+        "duration_seconds": total,
+        "chapters": [{"index": i, "start_seconds": s} for i, s in enumerate(starts)],
+    }

@@ -1,0 +1,124 @@
+"""Honest TTS adapters: local eSpeak NG, optional SILMA and online demo Edge."""
+import asyncio
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+EDGE_VOICES = [
+    {"id": "edge:ar-SA-HamedNeural", "label": "حامد — فصحى / السعودية (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-SA-ZariyahNeural", "label": "زارية — فصحى / السعودية (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-EG-ShakirNeural", "label": "شاكر — مصر (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-EG-SalmaNeural", "label": "سلمى — مصر (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-AE-HamdanNeural", "label": "حمدان — الإمارات (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-AE-FatimaNeural", "label": "فاطمة — الإمارات (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-QA-MoazNeural", "label": "معاذ — قطر (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-QA-AmalNeural", "label": "أمل — قطر (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-KW-FahedNeural", "label": "فهد — الكويت (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-KW-NouraNeural", "label": "نورة — الكويت (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-BH-AliNeural", "label": "علي — البحرين (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-BH-LailaNeural", "label": "ليلى — البحرين (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-OM-AbdullahNeural", "label": "عبدالله — عُمان (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-OM-AyshaNeural", "label": "عائشة — عُمان (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-YE-SalehNeural", "label": "صالح — اليمن (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-YE-MaryamNeural", "label": "مريم — اليمن (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-IQ-BasselNeural", "label": "باسل — العراق (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-IQ-RanaNeural", "label": "رنا — العراق (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-JO-TaimNeural", "label": "تيم — الأردن (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-JO-SanaNeural", "label": "سناء — الأردن (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-SY-LaithNeural", "label": "ليث — سوريا (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-SY-AmanyNeural", "label": "أماني — سوريا (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-LB-RamiNeural", "label": "رامي — لبنان (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-LB-LaylaNeural", "label": "ليلى — لبنان (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-LY-OmarNeural", "label": "عمر — ليبيا (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-LY-ImanNeural", "label": "إيمان — ليبيا (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-TN-HediNeural", "label": "هادي — تونس (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-TN-ReemNeural", "label": "ريم — تونس (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-DZ-IsmaelNeural", "label": "إسماعيل — الجزائر (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-DZ-AminaNeural", "label": "أمينة — الجزائر (نسائي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-MA-JamalNeural", "label": "جمال — المغرب (رجالي)", "provider": "edge", "natural": True},
+    {"id": "edge:ar-MA-MounaNeural", "label": "منى — المغرب (نسائي)", "provider": "edge", "natural": True},
+]
+ESPEAK_VOICES = [
+    {"id": "espeak:ar", "label": "عربي أساسي — محرك آلي محلي (eSpeak)", "provider": "espeak", "natural": False},
+    {"id": "espeak:ar+m3", "label": "عربي منخفض — محرك آلي محلي (eSpeak)", "provider": "espeak", "natural": False},
+    {"id": "espeak:ar+f3", "label": "عربي مرتفع — محرك آلي محلي (eSpeak)", "provider": "espeak", "natural": False},
+]
+SILMA_VOICES = [{"id": "silma:reference", "label": "SILMA — صوت مرجعي مرخص", "provider": "silma", "natural": True}]
+
+
+def _clean_for_tts(text: str, is_neural: bool) -> str:
+    """Fix phonetic clashes (التقاء الساكنين) and partial-diacritic stalls before synthesis."""
+    import re
+    cleaned = text.strip()
+    # Fix sukoon before definite article 'ال' (التقاء الساكنين)
+    cleaned = re.sub(r"\bمِنْ\s+(?=ال)", "مِنَ ", cleaned)
+    cleaned = re.sub(r"\bعَنْ\s+(?=ال)", "عَنِ ", cleaned)
+    cleaned = re.sub(r"\bمِنْ\s+(?=ٱل)", "مِنَ ", cleaned)
+    if is_neural:
+        # Neural TTS handles full sentence prosody best when words don't have isolated
+        # partial dictionary diacritics lacking case endings (which force unnatural stops).
+        # Keep user's explicit full vocalization, but strip trailing standalone clause punctuation
+        # that can cause neural TTS to read punctuation names or clip endings.
+        cleaned = re.sub(r"[،؛:]+\s*$", "", cleaned).strip()
+    return cleaned or text.strip()
+
+
+def available_voices() -> list[dict]:
+    voices: list[dict] = []
+    if os.getenv("ENABLE_EDGE_TTS", "1") != "0":
+        try:
+            import edge_tts  # noqa: F401
+            voices += EDGE_VOICES
+        except ImportError:
+            pass
+    if os.getenv("ENABLE_SILMA_TTS") == "1" and os.getenv("SILMA_REF_FILE"):
+        try:
+            import silma_tts  # noqa: F401
+            if Path(os.environ["SILMA_REF_FILE"]).is_file() and os.getenv("SILMA_REF_TEXT"):
+                voices += SILMA_VOICES
+        except ImportError:
+            pass
+    if shutil.which("espeak-ng"):
+        voices += ESPEAK_VOICES.copy()
+    return voices
+
+
+def synthesize(text: str, voice_id: str, speed: float, wav_path: Path, work: Path) -> None:
+    if voice_id not in {v["id"] for v in available_voices()}:
+        raise ValueError("الصوت غير متاح على هذا الخادم. راجع قائمة الأصوات وإعداداتها.")
+    if voice_id.startswith("espeak:"):
+        clean_text = _clean_for_tts(text, is_neural=False)
+        source = work / "tts_input.txt"
+        source.write_text(clean_text, encoding="utf-8")
+        # Use slower base rate (130 wpm instead of 155) and smoother word gap (-g 6) for clearer Arabic
+        subprocess.run(
+            ["espeak-ng", "-v", voice_id.split(":", 1)[1], "-s", str(int(130 * speed)), "-g", "6", "-b", "1", "-f", str(source), "-w", str(wav_path)],
+            check=True, capture_output=True, text=True, timeout=120,
+        )
+    elif voice_id.startswith("edge:"):
+        import edge_tts
+        clean_text = _clean_for_tts(text, is_neural=True)
+        output = work / "speech.mp3"
+        rate = round((speed - 1) * 100)
+        try:
+            asyncio.run(edge_tts.Communicate(clean_text, voice=voice_id[5:], rate=f"{rate:+d}%").save(str(output)))
+        except Exception as exc:
+            raise RuntimeError("تعذر توليد الصوت من خدمة Edge: هذا الصوت غير متوفر حاليًا أو لا يوجد اتصال بالإنترنت. اختر صوتًا آخر.") from exc
+        # Trim excessive leading/trailing silence added by Edge TTS so inter-clause pauses sound natural
+        trim_filter = (
+            "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-48dB,"
+            "areverse,silenceremove=start_periods=1:start_silence=0.05:start_threshold=-48dB,areverse"
+        )
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(output), "-af", trim_filter, "-ac", "1", "-ar", "24000", str(wav_path)],
+            check=True, timeout=120,
+        )
+    elif voice_id == "silma:reference":
+        # Explicit consent for the supplied reference is required in deployment policy.
+        from silma_tts.api import SilmaTTS
+        model = SilmaTTS()
+        model.infer(ref_file=os.environ["SILMA_REF_FILE"], ref_text=os.environ["SILMA_REF_TEXT"], gen_text=text, file_wave=str(wav_path), speed=speed)
+    if not wav_path.exists() or wav_path.stat().st_size < 100:
+        raise RuntimeError("لم يتم توليد ملف صوت صالح")
+
