@@ -1441,14 +1441,21 @@ def import_remote_audio(
     )
 
 
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+
+
 def import_uploaded_audio(filename: str, data_b64: str, label: str, kind: str, category: str = "ملفات مرفوعة") -> dict:
-    """Import an audio file (MP3/WAV/OGG) uploaded from the user's computer."""
-    if kind not in ("music", "effect"):
-        raise ValueError("نوع الملف يجب أن يكون music أو effect")
+    """Import an audio file sent as base64 inside JSON (kept for older clients; prefer the multipart upload)."""
     if "," in data_b64 and data_b64.strip().startswith("data:"):
         data_b64 = data_b64.split(",", 1)[1]
-    raw_bytes = base64.b64decode(data_b64)
-    if len(raw_bytes) < 500 or len(raw_bytes) > 30 * 1024 * 1024:
+    return import_uploaded_bytes(filename, base64.b64decode(data_b64), label, kind, category)
+
+
+def import_uploaded_bytes(filename: str, raw_bytes: bytes, label: str, kind: str, category: str = "ملفات مرفوعة") -> dict:
+    """Import an audio file (MP3/WAV/OGG/M4A) uploaded from the user's computer."""
+    if kind not in ("music", "effect"):
+        raise ValueError("نوع الملف يجب أن يكون music أو effect")
+    if len(raw_bytes) < 500 or len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise ValueError("حجم الملف غير صالح (الحد الأقصى 30 ميجابايت)")
 
     custom_dir = ASSETS / "custom"

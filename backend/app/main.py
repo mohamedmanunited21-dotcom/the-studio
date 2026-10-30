@@ -9,15 +9,15 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel, Field
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
 from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
 from .jobs import JobCancelled, JobStore
-from .library import import_remote_audio, import_uploaded_audio, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
+from .library import MAX_UPLOAD_BYTES, import_remote_audio, import_uploaded_audio, import_uploaded_bytes, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
 from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
-from .schemas import GenerateRequest, ImportAssetRequest, TextPayload, UploadAssetRequest
+from .schemas import GenerateRequest, max_text_chars, ImportAssetRequest, TextPayload, UploadAssetRequest
 from .tts import available_voices
 
 app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
@@ -123,6 +123,7 @@ def get_config():
         "public_mode": PUBLIC_MODE,
         "exact_pauses_supported": True,
         "max_segments": max_passages(),
+        "max_text_chars": max_text_chars(),
     }
 
 
@@ -164,6 +165,25 @@ def upload_library_item(payload: UploadAssetRequest):
     _public_blocked()
     try:
         item = import_uploaded_audio(payload.filename, payload.data_b64, payload.label, payload.kind, payload.category)
+        return {"status": "uploaded", "asset": item}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
+@app.post("/api/library/upload-file")
+async def upload_library_file(
+    file: UploadFile = File(...),
+    label: str = Form(default="", max_length=100),
+    kind: str = Form(default="effect", pattern="^(music|effect)$"),
+    category: str = Form(default="ملفات مرفوعة", max_length=60),
+):
+    """Multipart upload: the file travels as raw bytes, about a third smaller than base64 inside JSON."""
+    _public_blocked()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "حجم الملف أكبر من 30 ميجابايت")
+    try:
+        item = import_uploaded_bytes(file.filename or "audio", data, label, kind, category)
         return {"status": "uploaded", "asset": item}
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])

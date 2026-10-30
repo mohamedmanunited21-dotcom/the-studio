@@ -239,6 +239,7 @@ export default function Studio() {
   const [musicId, setMusicId] = useState("none");
   const [effectId, setEffectId] = useState("none");
   const [musicGain, setMusicGain] = useState(0.18);
+  const [maxChars, setMaxChars] = useState(6000);
   const [musicIntro, setMusicIntro] = useState(0);
   const [musicOutro, setMusicOutro] = useState(2.5);
   const [loudness, setLoudness] = useState<"podcast" | "youtube" | "broadcast" | "off">("podcast");
@@ -354,12 +355,13 @@ export default function Studio() {
           callApi<{ voices: Voice[] }>("/api/voices"),
           callApi<{ assets: AudioAsset[] }>("/api/assets"),
           callApi<{ status: string; espeak_ng: boolean }>("/api/health"),
-          callApi<{ public_mode: boolean; exact_pauses_supported: boolean }>("/api/config").catch(() => ({ public_mode: false, exact_pauses_supported: true })),
+          callApi<{ public_mode: boolean; exact_pauses_supported: boolean; max_text_chars?: number }>("/api/config").catch(() => ({ public_mode: false, exact_pauses_supported: true, max_text_chars: 6000 })),
           callApi<StyleResult>("/api/style", { text: INITIAL_TEXT }).catch(() => null),
         ]);
         setVoices(v.voices);
         setAssets(a.assets);
         setIsPublicMode(cfg.public_mode);
+        if (cfg.max_text_chars) setMaxChars(cfg.max_text_chars);
         const preferred = v.voices.find(item => item.natural) || v.voices[0];
         if (preferred) {
           const savedVoice = localStorage.getItem("studio_voice");
@@ -611,8 +613,8 @@ export default function Studio() {
     setMode("idle");
     setJob(null);
     setPreviewError("");
-    if (chapter.text.length > 6000) {
-      setNotice(`هذا الفصل ${chapter.text.length} حرفًا والحد 6000 حرف للتسجيل الواحد. قسّمه إلى جزأين.`);
+    if (chapter.text.length > maxChars) {
+      setNotice(`هذا الفصل ${chapter.text.length} حرفًا والحد ${maxChars} حرف للتسجيل الواحد. قسّمه إلى جزأين.`);
     } else {
       setNotice(`تم تحميل: ${chapter.title} (${chapter.text.length} حرفًا).`);
     }
@@ -789,20 +791,18 @@ export default function Studio() {
     const idKey = `upload_${kind}`;
     setImportingId(idKey);
     try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("تعذر قراءة الملف الصوتي"));
-        reader.readAsDataURL(uploadFile);
-      });
       const defaultTitle = uploadFile.name.replace(/\.[^/.]+$/, "");
-      const res = await callApi<{ status: string; asset: AudioAsset }>("/api/library/upload", {
-        filename: uploadFile.name,
-        label: uploadLabel.trim() || defaultTitle,
-        kind,
-        category: "ملفات مرفوعة",
-        data_b64: dataBase64,
-      });
+      const form = new FormData();
+      form.append("file", uploadFile);
+      form.append("label", uploadLabel.trim() || defaultTitle);
+      form.append("kind", kind);
+      form.append("category", "ملفات مرفوعة");
+      const response = await fetch(`${API}/api/library/upload-file`, { method: "POST", body: form });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(typeof body.detail === "string" ? body.detail : `فشل الرفع (${response.status})`);
+      }
+      const res = (await response.json()) as { status: string; asset: AudioAsset };
       const updated = await callApi<{ assets: AudioAsset[] }>("/api/assets");
       setAssets(updated.assets);
       if (kind === "music") setMusicId(res.asset.id);
@@ -1247,7 +1247,7 @@ export default function Studio() {
                       id="original"
                       className="text-editor"
                       value={original}
-                      maxLength={6000}
+                      maxLength={maxChars}
                       onChange={e => {
                         const value = e.target.value;
                         setEdited(prev => (prev === original ? value : prev));
@@ -1295,7 +1295,7 @@ export default function Studio() {
                       id="edited"
                       className="text-editor vocalized"
                       value={edited}
-                      maxLength={6000}
+                      maxLength={maxChars}
                       onChange={e => {
                         setEdited(e.target.value);
                         setMode("idle");

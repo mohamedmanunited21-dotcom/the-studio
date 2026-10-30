@@ -440,7 +440,7 @@ def parse_cue(inner: str) -> tuple[str, int]:
 
 def max_passages() -> int:
     """Passages allowed per recording: book chapters need many; the public copy keeps the small limit."""
-    return int(os.getenv("MAX_PASSAGES") or (35 if os.getenv("PUBLIC_MODE") == "1" else 400))
+    return int(os.getenv("MAX_PASSAGES") or (35 if os.getenv("PUBLIC_MODE") == "1" else 1500))
 
 
 def is_silence(kind: str) -> bool:

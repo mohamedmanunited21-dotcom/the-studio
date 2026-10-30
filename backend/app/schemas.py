@@ -1,12 +1,25 @@
+import os
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 
+def max_text_chars() -> int:
+    """Characters allowed per request: long book chapters locally, a small limit for the public copy."""
+    return int(os.getenv("MAX_TEXT_CHARS") or (6000 if os.getenv("PUBLIC_MODE") == "1" else 60000))
+
+
 class TextPayload(BaseModel):
-    text: str = Field(min_length=1, max_length=6000)
+    text: str = Field(min_length=1, max_length=200_000)
     # Pronunciation glossary: plain Arabic word -> vocalized/respelled form.
     glossary: dict[str, str] | None = Field(default=None, max_length=200)
+
+    @field_validator("text")
+    @classmethod
+    def check_length(cls, value: str) -> str:
+        if len(value) > max_text_chars():
+            raise ValueError(f"النص أطول من الحد المسموح ({max_text_chars()} حرف). قسّمه إلى أجزاء.")
+        return value
 
     @field_validator("glossary")
     @classmethod
