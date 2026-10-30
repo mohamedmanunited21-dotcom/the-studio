@@ -7,6 +7,12 @@ import sqlite3
 import time
 
 ACTIVE = ("queued", "processing")
+# A job whose heartbeat is older than this while the server is running has a dead worker.
+STALE_SECONDS = 600
+
+
+class JobCancelled(Exception):
+    """Raised inside a render when the user asked to stop the job."""
 
 
 class JobStore:
@@ -25,22 +31,25 @@ class JobStore:
                 c.execute("ALTER TABLE jobs ADD COLUMN progress REAL")
             except sqlite3.OperationalError:
                 pass  # column already there
-        self.fail_stale(cutoff_seconds=300)
+        # This process just started, so no job from a previous run can still be rendering:
+        # every unfinished job is failed now. Otherwise they would hold the capacity slots forever.
+        self.fail_stale(cutoff_seconds=0)
         self.purge_expired()
 
     def _conn(self):
         # One short-lived connection per call keeps this safe across worker threads.
         return _Conn(self.db)
 
-    def fail_stale(self, cutoff_seconds: int = 300) -> None:
-        """Mark abandoned jobs as failed if their last heartbeat/update is older than cutoff_seconds.
-        Does NOT cancel fresh jobs being actively rendered by another worker/process."""
-        cutoff = time.time() - cutoff_seconds
+    def fail_stale(self, cutoff_seconds: int = STALE_SECONDS) -> int:
+        """Mark unfinished jobs as failed when their last heartbeat is older than cutoff_seconds.
+        cutoff_seconds=0 fails every unfinished job (used at startup)."""
+        now = time.time()
         with self._conn() as c:
-            c.execute(
-                "UPDATE jobs SET status='failed', error=?, updated_at=? WHERE status IN ('queued','processing') AND updated_at < ?",
-                ("توقفت العملية بسبب انقطاع المعالجة أو نفاد الوقت", time.time(), cutoff),
+            cursor = c.execute(
+                "UPDATE jobs SET status='failed', error=?, updated_at=? WHERE status IN ('queued','processing') AND updated_at <= ?",
+                ("توقفت العملية بسبب انقطاع المعالجة أو إعادة تشغيل الخادم", now, now - cutoff_seconds),
             )
+            return cursor.rowcount
 
     def heartbeat(self, job_id: str) -> None:
         """Keep the job active so concurrent worker restarts do not declare it stale."""
@@ -48,6 +57,7 @@ class JobStore:
             c.execute("UPDATE jobs SET updated_at=? WHERE job_id=?", (time.time(), job_id))
 
     def create_if_capacity(self, job_id: str, limit: int) -> bool:
+        self.fail_stale()  # a worker that died silently must not block new jobs
         with self.lock, self._conn() as c:
             active = c.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','processing')").fetchone()[0]
             if active >= limit:
@@ -57,12 +67,27 @@ class JobStore:
             return True
 
     def update(self, job_id: str, status: str, error: str | None = None, duration_seconds: float | None = None, segments: int | None = None) -> None:
+        # A cancelled job stays cancelled even if its worker finishes or fails afterwards.
         with self._conn() as c:
             c.execute(
                 "UPDATE jobs SET status=?, error=?, duration_seconds=COALESCE(?, duration_seconds),"
-                " segments=COALESCE(?, segments), updated_at=? WHERE job_id=?",
+                " segments=COALESCE(?, segments), updated_at=? WHERE job_id=? AND status != 'cancelled'",
                 (status, error, duration_seconds, segments, time.time(), job_id),
             )
+
+    def cancel(self, job_id: str) -> bool:
+        """Ask a queued or running job to stop. Returns False if it is already finished or unknown."""
+        with self._conn() as c:
+            cursor = c.execute(
+                "UPDATE jobs SET status='cancelled', error=?, updated_at=? WHERE job_id=? AND status IN ('queued','processing')",
+                ("أُلغيت العملية بطلب من المستخدم", time.time(), job_id),
+            )
+            return cursor.rowcount == 1
+
+    def is_cancelled(self, job_id: str) -> bool:
+        with self._conn() as c:
+            row = c.execute("SELECT status FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        return row is not None and row[0] == "cancelled"
 
     def set_progress(self, job_id: str, value: float) -> None:
         """Fraction of passages finished (0..1); also counts as a heartbeat so long chapters are not marked stale."""

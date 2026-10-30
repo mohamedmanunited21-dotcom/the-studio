@@ -1,10 +1,25 @@
+import os
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
+def max_text_chars() -> int:
+    """Characters allowed per request: long book chapters locally, a small limit for the public copy."""
+    return int(os.getenv("MAX_TEXT_CHARS") or (6000 if os.getenv("PUBLIC_MODE") == "1" else 60000))
+
+
 class TextPayload(BaseModel):
-    text: str = Field(min_length=1, max_length=6000)
+    text: str = Field(min_length=1, max_length=200_000)
     # Pronunciation glossary: plain Arabic word -> vocalized/respelled form.
     glossary: dict[str, str] | None = Field(default=None, max_length=200)
+
+    @field_validator("text")
+    @classmethod
+    def check_length(cls, value: str) -> str:
+        if len(value) > max_text_chars():
+            raise ValueError(f"النص أطول من الحد المسموح ({max_text_chars()} حرف). قسّمه إلى أجزاء.")
+        return value
 
     @field_validator("glossary")
     @classmethod
@@ -32,6 +47,11 @@ class GenerateRequest(TextPayload):
     effect_gain: float = Field(default=0.1, ge=0, le=0.4)
     effect_offset_ms: int = Field(default=0, ge=0, le=600000)
     exact_pauses: bool = Field(default=False)
+    # Music plays alone this long before the first word (radio-style intro) and after the last one.
+    music_intro_ms: int = Field(default=0, ge=0, le=15000)
+    music_outro_ms: int = Field(default=2500, ge=0, le=15000)
+    # Final loudness: podcast -16 LUFS, youtube -14, broadcast -23 (EBU R128), off = engine level.
+    loudness: Literal["podcast", "youtube", "broadcast", "off"] = "podcast"
     
     @field_validator("text")
     @classmethod
@@ -46,7 +66,10 @@ class ImportAssetRequest(BaseModel):
     url: str = Field(min_length=8, max_length=1000)
     label: str = Field(min_length=1, max_length=100)
     kind: str = Field(default="effect", pattern="^(music|effect)$")
-    category: str = Field(default="مستوردة (CC0)", max_length=60)
+    category: str = Field(default="مستوردة", max_length=60)
+    license: str = Field(default="", max_length=200)
+    source: str = Field(default="", max_length=100)
+    source_url: str = Field(default="", max_length=1000)
 
 
 class UploadAssetRequest(BaseModel):
@@ -57,3 +80,10 @@ class UploadAssetRequest(BaseModel):
     category: str = Field(default="ملفات مرفوعة (Pixabay/Chosic/Ende)", max_length=60)
 
 
+
+
+class AnalyzeRequest(TextPayload):
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    comma_pause_ms: int = Field(default=180, ge=0, le=5000)
+    sentence_pause_ms: int = Field(default=380, ge=0, le=5000)
+    paragraph_pause_ms: int = Field(default=850, ge=0, le=10000)

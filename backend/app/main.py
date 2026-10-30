@@ -9,15 +9,15 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import BaseModel, Field
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 
-from .audio import ASSET_CATALOG, ASSETS, concat_audio, get_catalog, make_silence, render, run
-from .jobs import JobStore
-from .library import import_remote_audio, import_uploaded_audio, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
-from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
-from .schemas import GenerateRequest, ImportAssetRequest, TextPayload, UploadAssetRequest
+from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
+from .jobs import JobCancelled, JobStore
+from .library import MAX_UPLOAD_BYTES, import_remote_audio, provider_status, import_uploaded_audio, import_uploaded_bytes, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
+from .nlp import analyze_script, apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
+from .schemas import AnalyzeRequest, GenerateRequest, max_text_chars, ImportAssetRequest, TextPayload, UploadAssetRequest
 from .tts import available_voices
 
 app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
@@ -36,6 +36,7 @@ RATE_LIMITS = {  # bucket -> (max requests, window seconds), per visitor
     "generate": (int(os.getenv("RATE_GENERATE_PER_HOUR", "12")), 3600),
     "text": (int(os.getenv("RATE_TEXT_PER_HOUR", "60")), 3600),
     "search": (int(os.getenv("RATE_SEARCH_PER_HOUR", "40")), 3600),
+    "analyze": (int(os.getenv("RATE_ANALYZE_PER_HOUR", "1200")), 3600),  # called as the user types
 }
 _HITS: dict[tuple[str, str], deque] = defaultdict(deque)
 
@@ -89,8 +90,10 @@ def assets():
                 "label": x["label"],
                 "kind": x["kind"],
                 "category": x.get("category", "عام"),
-                "license": x.get("license", "Project-generated audio; CC0 dedication (ملكية عامة مجانية)"),
+                "license": x.get("license", BUILTIN_LICENSE),
                 "origin": x.get("origin", "procedural"),
+                "source": x.get("source", ""),
+                "source_url": x.get("source_url", ""),
             }
             for x in catalog
         ]
@@ -121,6 +124,8 @@ def get_config():
         "public_mode": PUBLIC_MODE,
         "exact_pauses_supported": True,
         "max_segments": max_passages(),
+        "max_text_chars": max_text_chars(),
+        "providers": provider_status(),
     }
 
 
@@ -148,7 +153,10 @@ def stream_pixabay(slug: str, request: Request):
 def import_library_item(payload: ImportAssetRequest):
     _public_blocked()
     try:
-        item = import_remote_audio(payload.url, payload.label, payload.kind, payload.category)
+        item = import_remote_audio(
+            payload.url, payload.label, payload.kind, payload.category,
+            license_info=payload.license, source=payload.source, source_url=payload.source_url,
+        )
         return {"status": "imported", "asset": item}
     except Exception as exc:
         raise HTTPException(400, str(exc)[:300])
@@ -164,10 +172,36 @@ def upload_library_item(payload: UploadAssetRequest):
         raise HTTPException(400, str(exc)[:300])
 
 
+@app.post("/api/library/upload-file")
+async def upload_library_file(
+    file: UploadFile = File(...),
+    label: str = Form(default="", max_length=100),
+    kind: str = Form(default="effect", pattern="^(music|effect)$"),
+    category: str = Form(default="ملفات مرفوعة", max_length=60),
+):
+    """Multipart upload: the file travels as raw bytes, about a third smaller than base64 inside JSON."""
+    _public_blocked()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "حجم الملف أكبر من 30 ميجابايت")
+    try:
+        item = import_uploaded_bytes(file.filename or "audio", data, label, kind, category)
+        return {"status": "uploaded", "asset": item}
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300])
+
+
 @app.post("/api/diacritize")
 def diacritize_endpoint(payload: TextPayload, request: Request):
     _limit(request, "text")
     return diacritize(payload.text, payload.glossary)
+
+
+@app.post("/api/analyze")
+def analyze_endpoint(payload: AnalyzeRequest, request: Request):
+    """Cue counts, spoken text and estimated length, computed with the same rules the renderer uses."""
+    _limit(request, "analyze")
+    return analyze_script(payload.text, payload.speed, payload.comma_pause_ms, payload.sentence_pause_ms, payload.paragraph_pause_ms)
 
 
 @app.post("/api/style")
@@ -180,8 +214,15 @@ def _worker(job_id: str, payload: GenerateRequest):
     try:
         JOBS.update(job_id, "processing")
         JOBS.heartbeat(job_id)
-        result = render(payload, DATA / job_id, on_progress=lambda done, total: JOBS.set_progress(job_id, done / max(1, total)))
+        result = render(
+            payload,
+            DATA / job_id,
+            on_progress=lambda done, total: JOBS.set_progress(job_id, done / max(1, total)),
+            should_cancel=lambda: JOBS.is_cancelled(job_id),
+        )
         JOBS.update(job_id, "completed", duration_seconds=result["duration_seconds"], segments=result["segments"])
+    except JobCancelled:
+        shutil.rmtree(DATA / job_id, ignore_errors=True)
     except Exception as exc:
         JOBS.update(job_id, "failed", error=str(exc)[:350])
 
@@ -229,6 +270,13 @@ def get_job(job_id: uuid.UUID):
     return {"job_id": str(job_id), **record}
 
 
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: uuid.UUID):
+    if not JOBS.cancel(str(job_id)):
+        raise HTTPException(409, "لا يمكن إلغاء هذه العملية: انتهت أو غير موجودة")
+    return {"job_id": str(job_id), "status": "cancelled"}
+
+
 @app.get("/api/jobs/{job_id}/preview")
 def preview_job(job_id: uuid.UUID):
     job = JOBS.get(str(job_id))
@@ -238,6 +286,15 @@ def preview_job(job_id: uuid.UUID):
     if not path.is_file():
         raise HTTPException(404, "التسجيل غير موجود")
     return FileResponse(path, media_type="audio/mpeg", content_disposition_type="inline")
+
+
+@app.get("/api/download/{job_id}/credits")
+def download_credits(job_id: uuid.UUID):
+    job = JOBS.get(str(job_id))
+    path = DATA / str(job_id) / "credits.txt"
+    if not job or job["status"] != "completed" or not path.is_file():
+        raise HTTPException(404, "ملف الحقوق غير موجود")
+    return FileResponse(path, media_type="text/plain; charset=utf-8", filename=f"credits-{str(job_id)[:8]}.txt")
 
 
 @app.get("/api/download/{job_id}/{format}")
@@ -300,6 +357,13 @@ def merge_jobs(payload: MergeRequest, request: Request):
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(final_wav), "-codec:a", "libmp3lame", "-b:a", "192k", str(out_dir / "final.mp3")])
         with wave.open(str(final_wav), "rb") as f:
             total = round(f.getnframes() / f.getframerate(), 2)
+        credits = [
+            f"الجزء {i + 1}\n" + (DATA / str(jid) / "credits.txt").read_text(encoding="utf-8")
+            for i, jid in enumerate(payload.job_ids)
+            if (DATA / str(jid) / "credits.txt").is_file()
+        ]
+        if credits:
+            (out_dir / "credits.txt").write_text("\n".join(credits), encoding="utf-8")
         for leftover in out_dir.glob("part*.wav"):
             leftover.unlink()
         gap.unlink(missing_ok=True)

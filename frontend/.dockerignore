@@ -1,0 +1,5 @@
+node_modules
+.next
+.next-public
+*.tsbuildinfo
+e2e

@@ -16,7 +16,12 @@ A local-first Arabic text-to-speech and basic audio mixing studio with an Arabic
 - Numbers (Latin/Arabic-Indic digits, decimals, thousands separators, `%`) are spoken as vocalized Arabic words. Counts use masculine forms and no gender agreement with the counted noun; values above 999 billion and numbers with leading zeros (phone numbers) are read digit by digit.
 - A user pronunciation glossary (`word=vocalized form`) applied to diacritization and to rendering. It does not apply to words that already carry harakat, nor to CATT output.
 - Effect start time in milliseconds (`effect_offset_ms`); the effect then loops until the end. Tests verify silence before the offset and real music ducking.
-- Jobs are stored in SQLite (`OUTPUT_DIR/jobs.db`): they survive API restarts, unfinished jobs are marked failed after a restart, and finished jobs and their files expire after `JOB_TTL_HOURS` (default 24).
+- Jobs are stored in SQLite (`OUTPUT_DIR/jobs.db`): they survive API restarts, unfinished jobs are marked failed after a restart, and finished jobs and their files expire after `JOB_TTL_HOURS` (default 24). A running job can be cancelled (`POST /api/jobs/{id}/cancel`).
+- Times, dates, currencies (with Arabic counted-noun agreement), fractions, negatives, ranges and ordinals after known nouns (الفصل 3 → الفصل الثالث) are spoken as words.
+- Loudness normalization (EBU R128 two-pass: podcast −16, YouTube −14, broadcast −23 LUFS), an optional music intro before the first word and a fading music tail after the last.
+- Every recording ships with `credits.txt` listing the license, source and link of the music and effect used. Imported sounds keep their real license; see `docs/ASSET_LICENSES.md`.
+- The sound library uses official APIs by default (Openverse, Wikimedia Commons, BBC, and Freesound with a free key). Sites without an API are off unless `ALLOW_SCRAPING=1`.
+- All settings are documented in `backend/.env.example`.
 
 ## Quick start (recommended): Docker Desktop
 
@@ -101,10 +106,19 @@ Changing the waveform in the interface is **not** supported yet. The timeline-lo
 
 ```bash
 cd backend
-pip install pytest httpx
-python ../scripts/generate_assets.py  # only if assets are missing
+pip install -r requirements-dev.txt
 pytest -q
 ```
+
+Browser test (drives the real interface in headless Chromium; the API runs with a test tone instead of a speech service):
+
+```bash
+python e2e/fake_api.py &                       # API on :8000
+(cd frontend && npm run dev) &                 # web on :3000
+cd e2e && npm install && npx playwright install chromium && npm test
+```
+
+GitHub Actions (`.github/workflows/tests.yml`) runs the backend tests, the frontend type-check and build, and the browser test on every push.
 
 Tests use synthesized **test tones in place of TTS** to verify the audio mixing/FFmpeg pipeline in isolation. They do not constitute a quality benchmark of real Arabic speech.
 
@@ -114,14 +128,15 @@ Tests use synthesized **test tones in place of TTS** to verify the audio mixing/
 Browser / Next.js (Arabic RTL)
          |
          v
-FastAPI REST endpoints — health, diacritization, direction, voices, assets, jobs
+FastAPI REST endpoints — health, analyze, diacritization, style, voices, assets, library, jobs
          |
          +--> limited diacritization (+ optional CATT)
          +--> keyword-based style recommendation
          +--> TTS provider (local eSpeak NG by default)
          +--> sentence/paragraph silence stitching
          +--> FFmpeg narration + ducked music + optional ambient effects
-         +--> /api/download/{job_id}/wav or mp3
+         +--> loudness normalization (EBU R128)
+         +--> /api/download/{job_id}/wav, mp3 or credits
 ```
 
 Jobs execute in a bounded local thread pool; their state is kept in SQLite under OUTPUT_DIR and expires after `JOB_TTL_HOURS`. There are no stored user accounts/projects at this stage. Do not expose publicly without hardening.
@@ -129,11 +144,11 @@ Jobs execute in a bounded local thread pool; their state is kept in SQLite under
 ## Known limitations / next engineering milestones
 
 1. Improve naturalness using consented SILMA voices or a paid official API and conduct actual Arabic listening benchmarks.
-2. Expand the diacritizer, correct number/date normalization, and add manual pronunciation dictionary.
+2. Expand the diacritizer (number/date normalization and a pronunciation glossary are in place).
 3. Add true semantic intent/SSML/voice direction only for providers which support the requested control.
 4. Add precise word-to-sound timestamp alignment and individually positioned sound effects.
 5. Add a real multitrack waveform editor, project persistence, auth, rate limiting, maintenance tasks, and audit logs.
-6. Proper license metadata and allowed-use checking for third-party libraries before new tracks are distributed.
+6. Allowed-use checking for third-party libraries (license metadata is now stored per imported sound).
 
 The app is an MVP, not a feature-complete professional DAW or commercial TTS SaaS.
 

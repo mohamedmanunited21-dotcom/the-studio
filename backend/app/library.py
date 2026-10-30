@@ -17,8 +17,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import os
 from functools import lru_cache
-from pathlib import Path
 from threading import Lock
 
 from .audio import ASSETS, register_custom_asset
@@ -33,6 +33,22 @@ WIKI_USER_AGENT = "ArabicAIVoiceStudio/1.0 (Local Educational MVP; CC0 Audio Con
 _SEARCH_CACHE: dict[tuple[str, str, int], tuple[float, dict]] = {}
 _SEARCH_CACHE_LOCK = Lock()
 _SEARCH_TTL = 600.0  # 10 minutes cache to avoid redundant external network storms
+
+
+DISABLED_PROVIDER_MESSAGE = (
+    "هذه المنصة معطّلة: ليس لها واجهة برمجية رسمية، والجلب منها يكون بتقليد المتصفح. "
+    "لتفعيلها على مسؤوليتك أضف ALLOW_SCRAPING=1 إلى backend/.env. "
+    "ولـ Freesound يمكنك بدلًا من ذلك إضافة FREESOUND_API_KEY المجاني من freesound.org/apiv2/apply."
+)
+
+
+def scraping_allowed() -> bool:
+    return os.getenv("ALLOW_SCRAPING", "0") == "1"
+
+
+def _require_scraping() -> None:
+    if not scraping_allowed():
+        raise RuntimeError(DISABLED_PROVIDER_MESSAGE)
 
 
 def validate_safe_url(url: str) -> str:
@@ -699,6 +715,7 @@ def _is_relevant_result(item: dict, eng_query: str, raw_query: str) -> bool:
 @lru_cache(maxsize=256)
 def resolve_pixabay_mp3(slug: str) -> str:
     """Resolve a Pixabay Sound Effects slug (e.g. nature-calming-rain-257596) to its direct cdn.pixabay.com MP3 URL."""
+    _require_scraping()
     from curl_cffi import requests as cffi_requests
 
     clean_slug = slug.strip("/").split("/")[-1]
@@ -712,6 +729,7 @@ def resolve_pixabay_mp3(slug: str) -> str:
 
 def search_pixabay(query: str, limit: int = 16) -> list[dict]:
     """Search Pixabay Sound Effects (https://pixabay.com/sound-effects/) directly using Chrome TLS impersonation."""
+    _require_scraping()
     from curl_cffi import requests as cffi_requests
 
     eng_q = _translate_query(query)
@@ -816,8 +834,9 @@ def search_bbc(query: str, limit: int = 16) -> list[dict]:
             "url": f"https://sound-effects-media.bbcrewind.co.uk/mp3/{file_name}.mp3",
             "mime": "audio/mpeg",
             "size_kb": round(mp3_bytes / 1024.0, 1) if mp3_bytes else round(dur_s * 16.0, 1),
-            "license": "BBC Sound Effects Archive",
+            "license": "BBC RemArc — للاستخدام الشخصي والتعليمي فقط، غير تجاري",
             "source": "BBC Sound Effects",
+            "page_url": f"https://sound-effects.bbcrewind.co.uk/search?q={sfx_id}",
             "duration_seconds": dur_s,
         }
         if _is_relevant_result(candidate, eng_q, query):
@@ -830,6 +849,7 @@ def search_bbc(query: str, limit: int = 16) -> list[dict]:
 @lru_cache(maxsize=128)
 def resolve_chosic_mp3(track_id: str) -> str:
     """Resolve a Chosic track ID to its direct wp-content/uploads/...mp3 URL."""
+    _require_scraping()
     dl_url = f"https://www.chosic.com/ar/download-audio-ar/{track_id}/"
     req = urllib.request.Request(dl_url, headers={**BROWSER_HEADERS, "Referer": "https://www.chosic.com/"})
     with urllib.request.urlopen(req, timeout=12) as resp:
@@ -873,6 +893,7 @@ def _extract_chosic_tracks(page_html: str, seen: set[str], limit: int, eng_q: st
 
 def search_chosic(query: str, limit: int = 16) -> list[dict]:
     """Search Chosic Free Music & Sound Effects using translated English keyword (no unrelated static fallback)."""
+    _require_scraping()
     q = query.strip()
     eng_q = _translate_query(q)
     seen: set[str] = set()
@@ -897,6 +918,7 @@ def search_chosic(query: str, limit: int = 16) -> list[dict]:
 
 def search_ende(query: str, limit: int = 16) -> list[dict]:
     """Fetch matching sound effects and cinematic tracks from Ende.app without dumping unrelated cartoon SFX."""
+    _require_scraping()
     q = AR_DIACRITICS_RE.sub("", query.strip().lower())
     eng_q = _translate_query(q)
     routes: list[str] = []
@@ -1005,7 +1027,8 @@ def search_wikimedia(query: str, limit: int = 14) -> list[dict]:
             "mime": mime,
             "size_kb": round(size / 1024, 1),
             "license": license_short or "CC0 / Public Domain",
-            "source": "Wikimedia CC0",
+            "source": "Wikimedia Commons",
+            "page_url": info.get("descriptionurl", ""),
         }
         if _is_relevant_result(candidate, search_terms, query):
             results.append(candidate)
@@ -1014,8 +1037,66 @@ def search_wikimedia(query: str, limit: int = 14) -> list[dict]:
     return results
 
 
+def _freesound_license(url: str, username: str) -> str:
+    u = (url or "").lower()
+    if "publicdomain/zero" in u:
+        return "CC0 1.0 (ملكية عامة)"
+    found = re.search(r"/(\d\.\d)/?", u)
+    version = f" {found.group(1)}" if found else ""
+    if "/by-nc" in u:
+        return f"CC BY-NC{version} — غير تجاري، يشترط ذكر {username}"
+    if "/by/" in u:
+        return f"CC BY{version} — يشترط ذكر {username}"
+    if "sampling+" in u:
+        return f"Sampling+ — يشترط ذكر {username}"
+    return f"Creative Commons — راجع صفحة الصوت ({username})"
+
+
+def search_freesound_api(query: str, limit: int = 16) -> list[dict]:
+    """Freesound's official API (free key from https://freesound.org/apiv2/apply). Gives the real license of each sound."""
+    eng_q = _translate_query(query)
+    params = {
+        "query": " ".join(eng_q.split()[:3]),
+        "fields": "id,name,previews,license,username,duration",
+        "page_size": str(min(max(limit, 6), 30)),
+    }
+    req = urllib.request.Request(
+        "https://freesound.org/apiv2/search/text/?" + urllib.parse.urlencode(params),
+        headers={"Authorization": f"Token {os.environ['FREESOUND_API_KEY']}", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    results = []
+    for item in data.get("results", []):
+        previews = item.get("previews") or {}
+        preview = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
+        if not preview:
+            continue
+        dur_s = round(float(item.get("duration") or 0))
+        username = item.get("username") or "?"
+        candidate = {
+            "id": f"freesound_{item.get('id')}",
+            "title": f"{(item.get('name') or 'Freesound')[:70]} — {username}" + (f" ({dur_s}s)" if dur_s else ""),
+            "url": preview,
+            "mime": "audio/mpeg",
+            "size_kb": round(dur_s * 16.0, 1) if dur_s else 0,
+            "license": _freesound_license(item.get("license", ""), username),
+            "source": "Freesound.org",
+            "page_url": f"https://freesound.org/s/{item.get('id')}/",
+            "duration_seconds": dur_s or None,
+        }
+        if _is_relevant_result(candidate, eng_q, query):
+            results.append(candidate)
+        if len(results) >= limit:
+            break
+    return results
+
+
 def search_freesound(query: str, limit: int = 16) -> list[dict]:
-    """Search Freesound.org (https://freesound.org/) for CC0 / Creative Commons sound effects."""
+    """Search Freesound.org: the official API when a key is set, otherwise (only if allowed) its web pages."""
+    if os.getenv("FREESOUND_API_KEY"):
+        return search_freesound_api(query, limit)
+    _require_scraping()
     from curl_cffi import requests as cffi_requests
 
     eng_q = _translate_query(query)
@@ -1046,8 +1127,10 @@ def search_freesound(query: str, limit: int = 16) -> list[dict]:
             "url": hq_mp3,
             "mime": "audio/mpeg",
             "size_kb": round(dur_s * 20.0, 1) if dur_s else 0,
-            "license": "Freesound CC",
+            # Freesound licenses differ per sound (CC0, CC-BY, CC-BY-NC); the page states which one.
+            "license": "Creative Commons — تختلف لكل ملف، راجع صفحة الصوت",
             "source": "Freesound.org",
+            "page_url": f"https://freesound.org/s/{sound_id}/",
             "duration_seconds": dur_s or None,
         }
         if _is_relevant_result(candidate, eng_q, query):
@@ -1059,6 +1142,7 @@ def search_freesound(query: str, limit: int = 16) -> list[dict]:
 
 def search_mixkit(query: str, limit: int = 16) -> list[dict]:
     """Search Mixkit Free Sound Effects (https://mixkit.co/free-sound-effects/)."""
+    _require_scraping()
     from curl_cffi import requests as cffi_requests
 
     eng_q = _translate_query(query)
@@ -1114,6 +1198,7 @@ def search_mixkit(query: str, limit: int = 16) -> list[dict]:
 
 def search_zapsplat(query: str, limit: int = 16) -> list[dict]:
     """Search ZapSplat Free Sound Effects (https://www.zapsplat.com/sound-effect-categories/)."""
+    _require_scraping()
     from curl_cffi import requests as cffi_requests
 
     eng_q = _translate_query(query)
@@ -1201,6 +1286,7 @@ def search_openverse(query: str, limit: int = 16) -> list[dict]:
             "size_kb": round((item.get("filesize") or 0) / 1024.0, 1) if item.get("filesize") else 0,
             "license": licence_label,
             "source": f"Openverse • {item.get('source', '')}".strip(" •"),
+            "page_url": (item.get("foreign_landing_url") or "").strip(),
             "duration_seconds": dur_s or None,
         }
         if _is_relevant_result(candidate, eng_q, query):
@@ -1210,12 +1296,27 @@ def search_openverse(query: str, limit: int = 16) -> list[dict]:
     return results
 
 
+# Sites without a public API are read by downloading their web pages while posing as a browser. That breaks
+# whenever the site changes and may break its terms of use, so it is off unless ALLOW_SCRAPING=1 in .env.
+SCRAPED_PROVIDERS = ("pixabay", "mixkit", "zapsplat", "chosic", "ende")
+ALL_PROVIDERS = ("openverse", "wikimedia", "bbc", "freesound") + SCRAPED_PROVIDERS
+
+
+def provider_status() -> dict[str, bool]:
+    """Which search providers are usable on this server right now."""
+    allowed = scraping_allowed()
+    status = {p: True for p in ("openverse", "wikimedia", "bbc")}
+    status["freesound"] = bool(os.getenv("FREESOUND_API_KEY")) or allowed
+    status.update({p: allowed for p in SCRAPED_PROVIDERS})
+    return status
+
+
 def search_free_audio(query: str, provider: str = "all", limit: int = 32) -> dict:
     """Search across Openverse, Pixabay, Freesound, BBC, Mixkit, ZapSplat, Ende.app, Chosic.com, and Wikimedia Commons CC0 in parallel."""
     from concurrent.futures import ThreadPoolExecutor
 
     clean_query = query.strip()
-    cache_key = (clean_query.lower(), provider, limit)
+    cache_key = (clean_query.lower(), provider, limit, scraping_allowed(), bool(os.getenv("FREESOUND_API_KEY")))
     now = time.monotonic()
     with _SEARCH_CACHE_LOCK:
         if cache_key in _SEARCH_CACHE:
@@ -1226,7 +1327,10 @@ def search_free_audio(query: str, provider: str = "all", limit: int = 32) -> dic
     results: list[dict] = []
     errors: list[str] = []
 
-    providers = ["pixabay", "freesound", "bbc", "openverse", "mixkit", "zapsplat", "ende", "chosic", "wikimedia"] if provider == "all" else [provider]
+    enabled = provider_status()
+    if provider != "all" and not enabled.get(provider, False):
+        raise RuntimeError(DISABLED_PROVIDER_MESSAGE)
+    providers = [p for p in ALL_PROVIDERS if enabled[p]] if provider == "all" else [provider]
     per_source = 5 if provider == "all" else limit
 
     fn_map = {
@@ -1274,6 +1378,7 @@ def search_free_audio(query: str, provider: str = "all", limit: int = 32) -> dic
         "translated_query": eng_q,
         "results": results[:limit],
         "directories": EXTERNAL_FREE_LIBRARIES,
+        "providers": provider_status(),
     }
 
     with _SEARCH_CACHE_LOCK:
@@ -1304,25 +1409,25 @@ def _resolve_import_url(url: str) -> str:
         if m_bbc:
             sfx_id = m_bbc.group(1).replace("q=", "")
             return f"https://sound-effects-media.bbcrewind.co.uk/mp3/{sfx_id}.mp3"
-    if "freesound.org/" in u and not u.endswith((".mp3", ".ogg", ".wav")):
+    if scraping_allowed() and "freesound.org/" in u and not u.endswith((".mp3", ".ogg", ".wav")):
         validate_safe_url(u)
         resp = cffi_requests.get(u, impersonate="chrome120", timeout=15)
         m_fs = re.search(r"https://cdn\.freesound\.org/previews/\d+/\d+_\d+-[a-z]+\.mp3", resp.text)
         if m_fs:
             return m_fs.group(0).replace("-lq.mp3", "-hq.mp3")
-    if "mixkit.co/" in u and not u.endswith((".mp3", ".wav")):
+    if scraping_allowed() and "mixkit.co/" in u and not u.endswith((".mp3", ".wav")):
         validate_safe_url(u)
         resp = cffi_requests.get(u, impersonate="chrome120", timeout=15)
         m_mk = re.search(r"https://assets\.mixkit\.co/active_storage/sfx/\d+/\d+-preview\.mp3", resp.text)
         if m_mk:
             return m_mk.group(0)
-    if "zapsplat.com/" in u and not u.endswith((".mp3", ".wav")):
+    if scraping_allowed() and "zapsplat.com/" in u and not u.endswith((".mp3", ".wav")):
         validate_safe_url(u)
         resp = cffi_requests.get(u, impersonate="chrome120", timeout=15)
         m_zs = re.search(r"https://www\.zapsplat\.com/wp-content/uploads/[^\x22\x27\s<>]+\.mp3", resp.text)
         if m_zs:
             return m_zs.group(0)
-    if "ende.app/" in u and not u.endswith(".mp3"):
+    if scraping_allowed() and "ende.app/" in u and not u.endswith(".mp3"):
         validate_safe_url(u)
         req = urllib.request.Request(u, headers=BROWSER_HEADERS)
         with urllib.request.urlopen(req, timeout=12) as resp:
@@ -1333,7 +1438,13 @@ def _resolve_import_url(url: str) -> str:
     return u
 
 
-def import_remote_audio(url: str, label: str, kind: str, category: str = "مستوردة (CC0)") -> dict:
+UNKNOWN_LICENSE = "غير محددة — راجع رخصة المصدر قبل أي استخدام تجاري"
+
+
+def import_remote_audio(
+    url: str, label: str, kind: str, category: str = "مستوردة",
+    license_info: str = "", source: str = "", source_url: str = "",
+) -> dict:
     """Download a free remote audio file from Pixabay, Freesound, BBC, Mixkit, ZapSplat, Ende.app, Chosic, or Wikimedia, normalize to 24kHz WAV, and add to catalog."""
     from curl_cffi import requests as cffi_requests
 
@@ -1365,6 +1476,8 @@ def import_remote_audio(url: str, label: str, kind: str, category: str = "مست
 
     try:
         try:
+            if not scraping_allowed():
+                raise RuntimeError("plain download")  # skip browser impersonation; use the standard client below
             # Stream response in 64KB chunks to prevent unbounded memory consumption
             c_resp = cffi_requests.get(resolved_url, headers=headers, impersonate="chrome120", timeout=30, stream=True)
             c_resp.raise_for_status()
@@ -1425,18 +1538,28 @@ def import_remote_audio(url: str, label: str, kind: str, category: str = "مست
         kind=kind,
         category=category,
         rel_file=f"custom/{asset_id}.wav",
-        license_info="Free / CC0 Imported Audio",
+        license_info=license_info.strip() or UNKNOWN_LICENSE,
+        origin="imported",
+        source=source.strip(),
+        source_url=(source_url or url).strip(),
     )
 
 
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+
+
 def import_uploaded_audio(filename: str, data_b64: str, label: str, kind: str, category: str = "ملفات مرفوعة") -> dict:
-    """Import an audio file (MP3/WAV/OGG) uploaded from the user's computer."""
-    if kind not in ("music", "effect"):
-        raise ValueError("نوع الملف يجب أن يكون music أو effect")
+    """Import an audio file sent as base64 inside JSON (kept for older clients; prefer the multipart upload)."""
     if "," in data_b64 and data_b64.strip().startswith("data:"):
         data_b64 = data_b64.split(",", 1)[1]
-    raw_bytes = base64.b64decode(data_b64)
-    if len(raw_bytes) < 500 or len(raw_bytes) > 30 * 1024 * 1024:
+    return import_uploaded_bytes(filename, base64.b64decode(data_b64), label, kind, category)
+
+
+def import_uploaded_bytes(filename: str, raw_bytes: bytes, label: str, kind: str, category: str = "ملفات مرفوعة") -> dict:
+    """Import an audio file (MP3/WAV/OGG/M4A) uploaded from the user's computer."""
+    if kind not in ("music", "effect"):
+        raise ValueError("نوع الملف يجب أن يكون music أو effect")
+    if len(raw_bytes) < 500 or len(raw_bytes) > MAX_UPLOAD_BYTES:
         raise ValueError("حجم الملف غير صالح (الحد الأقصى 30 ميجابايت)")
 
     custom_dir = ASSETS / "custom"
@@ -1473,5 +1596,7 @@ def import_uploaded_audio(filename: str, data_b64: str, label: str, kind: str, c
         kind=kind,
         category=category,
         rel_file=f"custom/{asset_id}.wav",
-        license_info="User Uploaded Audio (Pixabay / Chosic / Ende)",
+        license_info="ملف رفعه المستخدم — التحقق من رخصته مسؤوليته",
+        origin="uploaded",
+        source=filename,
     )

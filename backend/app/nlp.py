@@ -440,7 +440,7 @@ def parse_cue(inner: str) -> tuple[str, int]:
 
 def max_passages() -> int:
     """Passages allowed per recording: book chapters need many; the public copy keeps the small limit."""
-    return int(os.getenv("MAX_PASSAGES") or (35 if os.getenv("PUBLIC_MODE") == "1" else 400))
+    return int(os.getenv("MAX_PASSAGES") or (35 if os.getenv("PUBLIC_MODE") == "1" else 1500))
 
 
 def is_silence(kind: str) -> bool:
@@ -566,6 +566,167 @@ def _spell_number(match: re.Match[str]) -> str:
     return words
 
 
+# ---- ordinals, times, dates, money, fractions, negatives -------------------------------------------
+_ORD_M = ["", "الْأَوَّل", "الثَّانِي", "الثَّالِث", "الرَّابِع", "الْخَامِس", "السَّادِس", "السَّابِع", "الثَّامِن", "التَّاسِع", "الْعَاشِر"]
+_ORD_F = ["", "الْأُولَى", "الثَّانِيَة", "الثَّالِثَة", "الرَّابِعَة", "الْخَامِسَة", "السَّادِسَة", "السَّابِعَة", "الثَّامِنَة", "التَّاسِعَة", "الْعَاشِرَة"]
+_ORD_TENS = {20: "الْعِشْرُون", 30: "الثَّلَاثُون", 40: "الْأَرْبَعُون", 50: "الْخَمْسُون"}
+
+
+def ordinal(n: int, feminine: bool = False) -> str | None:
+    """1..59 -> definite ordinal (الأول، الحادي عشر، الثالث والعشرون). None when out of range."""
+    if not 1 <= n <= 59:
+        return None
+    base = _ORD_F if feminine else _ORD_M
+    if n <= 10:
+        return base[n]
+    if n < 20:
+        unit = n - 10
+        first = ("الْحَادِيَة" if feminine else "الْحَادِي") if unit == 1 else base[unit]
+        return f"{first} {'عَشْرَة' if feminine else 'عَشَر'}"
+    unit, ten = n % 10, n // 10 * 10
+    if not unit:
+        return _ORD_TENS[ten]
+    first = ("الْحَادِيَة" if feminine else "الْحَادِي") if unit == 1 else base[unit]
+    return f"{first} وَ{_ORD_TENS[ten]}"
+
+
+# Nouns read with an ordinal after them: "الفصل 3" -> "الفصل الثالث". True = feminine noun.
+_ORDINAL_NOUNS = {
+    "الفصل": False, "الجزء": False, "الباب": False, "الدرس": False, "الطابق": False, "الصف": False,
+    "المركز": False, "القرن": False, "المستوى": False, "اليوم": False, "الأسبوع": False, "الشهر": False,
+    "الحلقة": True, "المرحلة": True, "الدورة": True, "السنة": True, "الطبعة": True, "النسخة": True, "الصفحة": True,
+}
+_ORDINAL_RE = re.compile(r"(?<![\u0600-\u06FF])([وفبل]?)(" + "|".join(_ORDINAL_NOUNS) + r")\s+(\d{1,2})(?![\d.,:/])")
+
+_HOURS = ["", "الْوَاحِدَة", "الثَّانِيَة", "الثَّالِثَة", "الرَّابِعَة", "الْخَامِسَة", "السَّادِسَة", "السَّابِعَة",
+          "الثَّامِنَة", "التَّاسِعَة", "الْعَاشِرَة", "الْحَادِيَة عَشْرَة", "الثَّانِيَة عَشْرَة"]
+_TIME_RE = re.compile(r"(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])")
+
+
+def _minutes(m: int) -> str:
+    if m in (1, 2):
+        return "دَقِيقَة" if m == 1 else "دَقِيقَتَان"
+    if 3 <= m <= 10:
+        return f"{_below_100(m)} دَقَائِق"
+    return f"{_below_100(m)} دَقِيقَة"
+
+
+def _spell_time(match: re.Match[str]) -> str:
+    hour, minute = int(match.group(1)), int(match.group(2))
+    evening = hour > 12
+    h12 = hour % 12 or 12
+    if minute in (40, 45):  # "إلا ثلثًا / إلا ربعًا" counts toward the next hour
+        h12 = h12 % 12 + 1
+        words = f"{_HOURS[h12]} إِلَّا {'رُبْعًا' if minute == 45 else 'ثُلُثًا'}"
+    else:
+        tail = {0: "", 15: " وَالرُّبْع", 20: " وَالثُّلُث", 30: " وَالنِّصْف"}.get(minute)
+        words = _HOURS[h12] + (tail if tail is not None else f" وَ{_minutes(minute)}")
+    return words + (" مَسَاءً" if evening else "")
+
+
+_MONTHS = ["يَنَايِر", "فِبْرَايِر", "مَارِس", "أَبْرِيل", "مَايُو", "يُونْيُو", "يُولْيُو", "أُغُسْطُس", "سِبْتَمْبِر", "أُكْتُوبَر", "نُوفَمْبِر", "دِيسَمْبِر"]
+_DATE_RE = re.compile(r"(?<![\d/.\-])(\d{1,2})([/\-.])(\d{1,2})\2(\d{4})(?![\d/.\-])")
+
+
+def _spell_date(match: re.Match[str]) -> str:
+    day, month, year = int(match.group(1)), int(match.group(3)), int(match.group(4))
+    if not (1 <= day <= 31 and 1 <= month <= 12):
+        return match.group(0)
+    return f"{ordinal(day)} مِنْ {_MONTHS[month - 1]} عَام {int_to_arabic_words(year)}"
+
+
+# Currency: (singular, dual, plural 3-10, accusative 11-99)
+_CURRENCIES = {
+    "$": ("دُولَار", "دُولَارَان", "دُولَارَات", "دُولَارًا"),
+    "€": ("يُورُو", "يُورُو", "يُورُو", "يُورُو"),
+    "£": ("جُنَيْه إِسْتَرْلِينِي", "جُنَيْهَان إِسْتَرْلِينِيَّان", "جُنَيْهَات إِسْتَرْلِينِيَّة", "جُنَيْهًا إِسْتَرْلِينِيًّا"),
+    "﷼": ("رِيَال", "رِيَالَان", "رِيَالَات", "رِيَالًا"),
+    "ر.س": ("رِيَال", "رِيَالَان", "رِيَالَات", "رِيَالًا"),
+}
+_AMOUNT = r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
+_SYMS = "|".join(re.escape(c) for c in sorted(_CURRENCIES, key=len, reverse=True))
+_MONEY_BEFORE = re.compile(rf"({_SYMS})\s?{_AMOUNT}(?!\d)")
+_MONEY_AFTER = re.compile(rf"(?<![\d.]){_AMOUNT}\s?({_SYMS})")
+
+
+def counted(n: int, forms: tuple[str, str, str, str]) -> str:
+    """A number followed by its counted noun with Arabic agreement (one, two, 3-10, 11-99, hundreds)."""
+    singular, dual, plural, accusative = forms
+    if n == 1:
+        return f"{singular} وَاحِد"
+    if n == 2:
+        return dual
+    tail = n % 100
+    if 3 <= tail <= 10:
+        return f"{int_to_arabic_words(n)} {plural}"
+    if 11 <= tail <= 99:
+        return f"{int_to_arabic_words(n)} {accusative}"
+    return f"{int_to_arabic_words(n)} {singular}"
+
+
+def _spell_money(whole: str, fraction: str | None, symbol: str) -> str:
+    forms = _CURRENCIES[symbol]
+    amount = int(whole.replace(",", ""))
+    if fraction and int(fraction):
+        return f"{int_to_arabic_words(amount)} فَاصِلَة {digits_to_words(fraction)} {forms[0]}"
+    return counted(amount, forms)
+
+
+_FRACTIONS = {"1/2": "نِصْف", "1/3": "ثُلُث", "2/3": "ثُلُثَان", "1/4": "رُبْع", "3/4": "ثَلَاثَة أَرْبَاع",
+              "½": "نِصْف", "⅓": "ثُلُث", "⅔": "ثُلُثَان", "¼": "رُبْع", "¾": "ثَلَاثَة أَرْبَاع"}
+_FRACTION_RE = re.compile(r"(?<![\d/])(1/2|1/3|2/3|1/4|3/4)(?![\d/])|[½⅓⅔¼¾]")
+# "10-20" is a range; arithmetic such as "5-3=2" is left alone.
+_RANGE_RE = re.compile(r"(?<![\d.,])(\d+)\s?[-–]\s?(\d+)(?![\d.,]|\s?=)")
+_NEGATIVE_RE = re.compile(r"(?:(?<=^)|(?<=[\s(\[«\"']))[-−](?=\d)")
+
+
 def normalize_numbers(text: str) -> str:
-    """Replace Arabic-Indic/Latin digits, decimals, thousands separators and % with spoken words."""
-    return _NUMBER.sub(_spell_number, text.translate(_NUMBER_TRANSLATION))
+    """Replace digits with spoken Arabic: dates, times, money, fractions, ordinals after known nouns,
+    negatives, then any remaining number (decimals, thousands separators and %)."""
+    text = text.translate(_NUMBER_TRANSLATION)
+    text = _DATE_RE.sub(_spell_date, text)
+    text = _TIME_RE.sub(_spell_time, text)
+    text = _MONEY_BEFORE.sub(lambda m: _spell_money(m.group(2), m.group(3), m.group(1)), text)
+    text = _MONEY_AFTER.sub(lambda m: _spell_money(m.group(1), m.group(2), m.group(3)), text)
+    text = _FRACTION_RE.sub(lambda m: _FRACTIONS[m.group(0)], text)
+    text = _ORDINAL_RE.sub(lambda m: f"{m.group(1)}{m.group(2)} {ordinal(int(m.group(3)), _ORDINAL_NOUNS[m.group(2)]) or m.group(3)}", text)
+    text = _RANGE_RE.sub(lambda m: f"{m.group(1)} إِلَى {m.group(2)}", text)
+    text = _NEGATIVE_RE.sub("سَالِب ", text)
+    return _NUMBER.sub(_spell_number, text)
+
+
+# ---------------------------------------------------------------- script analysis for the editor
+SECONDS_PER_WORD = 0.5  # rough Arabic narration pace at 1x
+
+
+def analyze_script(text: str, speed: float = 1.0, comma_ms: int = 180, sentence_ms: int = 380, paragraph_ms: int = 850) -> dict:
+    """What the renderer will do with this script: performance cues, the spoken text and an estimated length.
+    The editor shows this instead of re-implementing the cue rules, so both always agree."""
+    pauses = notes = 0
+    pause_ms = 0
+    spoken_lines: list[str] = []
+    for line in text.splitlines():
+        match = _CUE_LINE.match(line)
+        if not match:
+            spoken_lines.append(line)
+            continue
+        kind, ms = parse_cue(match.group(1))
+        if kind == "tone":
+            notes += 1
+        else:
+            pauses += 1
+            pause_ms += ms
+    spoken_text = "\n".join(spoken_lines).strip()
+    units = split_with_cues(text, lambda chunk: split_passages(normalize_numbers(chunk)))
+    words = sum(len(unit[0].split()) for unit in units if not is_silence(unit[1]))
+    gap = {"comma": comma_ms, "sentence": sentence_ms, "paragraph": paragraph_ms}
+    gaps_ms = sum(gap.get(unit[1], 0) for unit in units)
+    seconds = words * SECONDS_PER_WORD / max(0.1, speed) + (gaps_ms + pause_ms) / 1000
+    return {
+        "pauses": pauses,
+        "notes": notes,
+        "pause_seconds": round(pause_ms / 1000, 2),
+        "spoken_text": spoken_text,
+        "passages": sum(1 for unit in units if not is_silence(unit[1])),
+        "estimated_seconds": round(seconds, 1),
+    }

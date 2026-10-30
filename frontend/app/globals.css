@@ -1054,6 +1054,13 @@ input[type="range"]::-webkit-slider-thumb:hover {
   border: 1px solid var(--primary-border);
 }
 
+.sound-badge.license-check {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--muted);
+  cursor: help;
+}
+
 .sound-actions {
   display: flex;
   gap: 6px;
@@ -1718,4 +1725,20 @@ body:has(.app-shell[data-theme="dark"]) {
   min-height: 0;
   height: clamp(160px, 26vh, 320px);
   resize: vertical;
+}
+
+.cat-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.license-line {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 2px 0 6px;
+}
+
+.license-line a {
+  color: var(--primary);
 }

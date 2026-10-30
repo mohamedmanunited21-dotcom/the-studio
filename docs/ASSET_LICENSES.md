@@ -1,18 +1,33 @@
-# Embedded audio provenance and licensing
+# مصادر الأصوات ورخصها
 
-The five audio files in `backend/assets/` are procedurally synthesized by the included original script `scripts/generate_assets.py`.
-No third-party recordings, loops, samples, or music are incorporated.
+## الأصوات المدمجة (32 ملفًا)
 
-| File | Creation technique | Origin | Intended grant |
-| --- | --- | --- | --- |
-| music_ambient.wav | Additive synthesized minor-ish chord pads | Project-generated | CC0 dedication |
-| music_hope.wav | Additive synthesized bright chord pads | Project-generated | CC0 dedication |
-| rain.wav | Pseudo-random filtered noise | Project-generated | CC0 dedication |
-| wind.wav | Slowly filtered pseudo-random noise | Project-generated | CC0 dedication |
-| birds.wav | Frequency-modulated sine chirps | Project-generated | CC0 dedication |
+كل ملفات `backend/assets/*.wav` (10 مقاطع موسيقية و22 مؤثرًا) مولّدة إجرائيًا داخل المشروع بالسكربت `scripts/generate_assets.py`، ولا تحتوي على أي تسجيل أو عيّنة من طرف ثالث. صاحب المشروع يتنازل عن حقوقه فيها وفق CC0 1.0 بقدر ما يسمح القانون. تظهر في الواجهة بشارة «مدمج CC0».
 
-The project creator waives copyright-related rights in these originally generated sound textures to the extent possible under CC0 1.0. No guarantees are made about exclusivity or protectability of generated sound.
+## الأصوات المستوردة من الإنترنت
 
-**Do not describe Pixabay, Mixkit, Freesound or other websites as wholesale 'copyright-free'.** They are not integrated into this MVP. To add third-party assets, review *each individual recording*, its API terms, source license, commercial use, attribution, and redistribution limitations. Store and show attribution as required.
+الاستوديو يبحث في عدة مكتبات خارجية ويستورد منها. **هذه المكتبات ليست كلها «بلا حقوق»**، ورخصها تختلف:
 
-Recommended future discovery resource: Kenney audio (CC0) https://kenney.nl/assets/ui-audio (verify each package and credit note before import).
+| المصدر | الرخصة كما تعرضها الواجهة | ما يجب الانتباه له |
+| --- | --- | --- |
+| Pixabay | Pixabay Content License | استخدام تجاري مسموح دون إسناد، مع قيود (لا تُباع كما هي) |
+| Freesound | Creative Commons، تختلف لكل ملف | بعضها CC0، وبعضها CC-BY (يشترط ذكر المؤلف)، وبعضها CC-BY-NC (غير تجاري). راجع صفحة كل صوت |
+| BBC Sound Effects | BBC RemArc | للاستخدام الشخصي والتعليمي فقط، **غير تجاري** |
+| Mixkit | Mixkit Free License | مجاني ضمن شروط Mixkit |
+| ZapSplat | ZapSplat Free License | يتطلب غالبًا ذكر ZapSplat في الحساب المجاني |
+| Chosic | تختلف لكل مقطع | كثير منها CC-BY يشترط ذكر الفنان |
+| Wikimedia Commons / Openverse | الرخصة المذكورة مع كل ملف | تُحفظ الرخصة كما هي |
+
+عند الاستيراد يحفظ الاستوديو الآن لكل ملف: **الرخصة، والمصدر، ورابط الصفحة الأصلية** في `backend/assets/custom/catalog.json`. وإذا لم تُعرف الرخصة يُكتب «غير محددة — راجع رخصة المصدر قبل أي استخدام تجاري» بدل CC0.
+
+الملفات المستوردة قبل هذا التحديث كانت مسجّلة كلها خطأً بأنها CC0؛ تعرضها الواجهة الآن بأنها «غير محددة (استيراد سابق)».
+
+## الملفات التي يرفعها المستخدم
+
+تُسجَّل بأنها «ملف رفعه المستخدم — التحقق من رخصته مسؤوليته».
+
+## ملف الحقوق مع كل تسجيل
+
+كل تسجيل ينتجه الاستوديو يأتي معه ملف `credits.txt` (زر «ملف الحقوق» في الواجهة) يسرد الموسيقى والمؤثر المستخدمين ورخصة كل منهما ومصدره ورابطه. أرفقه مع العمل المنشور عند الحاجة إلى الإسناد.
+
+> هذا التوثيق للإرشاد وليس استشارة قانونية. للاستخدام التجاري راجع رخصة كل ملف من مصدره.
