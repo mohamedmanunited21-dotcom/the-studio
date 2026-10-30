@@ -14,3 +14,13 @@ outputs_public/
 scripts/bin/
 scripts/logs/
 scripts/public_url.txt
+
+# backups and build state
+*.bak
+*.bak[0-9]*
+*.tsbuildinfo
+next-env.d.ts
+
+# generated speech cache
+backend/assets/tts_cache/
+backend/.env
