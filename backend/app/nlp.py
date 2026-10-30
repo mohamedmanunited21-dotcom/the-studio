@@ -693,3 +693,40 @@ def normalize_numbers(text: str) -> str:
     text = _RANGE_RE.sub(lambda m: f"{m.group(1)} إِلَى {m.group(2)}", text)
     text = _NEGATIVE_RE.sub("سَالِب ", text)
     return _NUMBER.sub(_spell_number, text)
+
+
+# ---------------------------------------------------------------- script analysis for the editor
+SECONDS_PER_WORD = 0.5  # rough Arabic narration pace at 1x
+
+
+def analyze_script(text: str, speed: float = 1.0, comma_ms: int = 180, sentence_ms: int = 380, paragraph_ms: int = 850) -> dict:
+    """What the renderer will do with this script: performance cues, the spoken text and an estimated length.
+    The editor shows this instead of re-implementing the cue rules, so both always agree."""
+    pauses = notes = 0
+    pause_ms = 0
+    spoken_lines: list[str] = []
+    for line in text.splitlines():
+        match = _CUE_LINE.match(line)
+        if not match:
+            spoken_lines.append(line)
+            continue
+        kind, ms = parse_cue(match.group(1))
+        if kind == "tone":
+            notes += 1
+        else:
+            pauses += 1
+            pause_ms += ms
+    spoken_text = "\n".join(spoken_lines).strip()
+    units = split_with_cues(text, lambda chunk: split_passages(normalize_numbers(chunk)))
+    words = sum(len(unit[0].split()) for unit in units if not is_silence(unit[1]))
+    gap = {"comma": comma_ms, "sentence": sentence_ms, "paragraph": paragraph_ms}
+    gaps_ms = sum(gap.get(unit[1], 0) for unit in units)
+    seconds = words * SECONDS_PER_WORD / max(0.1, speed) + (gaps_ms + pause_ms) / 1000
+    return {
+        "pauses": pauses,
+        "notes": notes,
+        "pause_seconds": round(pause_ms / 1000, 2),
+        "spoken_text": spoken_text,
+        "passages": sum(1 for unit in units if not is_silence(unit[1])),
+        "estimated_seconds": round(seconds, 1),
+    }

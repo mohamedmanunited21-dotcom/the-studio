@@ -80,3 +80,10 @@ class UploadAssetRequest(BaseModel):
     category: str = Field(default="ملفات مرفوعة (Pixabay/Chosic/Ende)", max_length=60)
 
 
+
+
+class AnalyzeRequest(TextPayload):
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    comma_pause_ms: int = Field(default=180, ge=0, le=5000)
+    sentence_pause_ms: int = Field(default=380, ge=0, le=5000)
+    paragraph_pause_ms: int = Field(default=850, ge=0, le=10000)

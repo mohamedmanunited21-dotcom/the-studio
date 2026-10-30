@@ -16,8 +16,8 @@ from fastapi.responses import FileResponse, RedirectResponse
 from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
 from .jobs import JobCancelled, JobStore
 from .library import MAX_UPLOAD_BYTES, import_remote_audio, provider_status, import_uploaded_audio, import_uploaded_bytes, resolve_chosic_mp3, resolve_pixabay_mp3, search_free_audio
-from .nlp import apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
-from .schemas import GenerateRequest, max_text_chars, ImportAssetRequest, TextPayload, UploadAssetRequest
+from .nlp import analyze_script, apply_glossary, diacritize, is_silence, max_passages, normalize_numbers, split_passages, split_with_cues, suggest_style
+from .schemas import AnalyzeRequest, GenerateRequest, max_text_chars, ImportAssetRequest, TextPayload, UploadAssetRequest
 from .tts import available_voices
 
 app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
@@ -36,6 +36,7 @@ RATE_LIMITS = {  # bucket -> (max requests, window seconds), per visitor
     "generate": (int(os.getenv("RATE_GENERATE_PER_HOUR", "12")), 3600),
     "text": (int(os.getenv("RATE_TEXT_PER_HOUR", "60")), 3600),
     "search": (int(os.getenv("RATE_SEARCH_PER_HOUR", "40")), 3600),
+    "analyze": (int(os.getenv("RATE_ANALYZE_PER_HOUR", "1200")), 3600),  # called as the user types
 }
 _HITS: dict[tuple[str, str], deque] = defaultdict(deque)
 
@@ -194,6 +195,13 @@ async def upload_library_file(
 def diacritize_endpoint(payload: TextPayload, request: Request):
     _limit(request, "text")
     return diacritize(payload.text, payload.glossary)
+
+
+@app.post("/api/analyze")
+def analyze_endpoint(payload: AnalyzeRequest, request: Request):
+    """Cue counts, spoken text and estimated length, computed with the same rules the renderer uses."""
+    _limit(request, "analyze")
+    return analyze_script(payload.text, payload.speed, payload.comma_pause_ms, payload.sentence_pause_ms, payload.paragraph_pause_ms)
 
 
 @app.post("/api/style")

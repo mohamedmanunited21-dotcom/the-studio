@@ -1,229 +1,21 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {
-  AudioLines, BookOpenText, Check, ChevronDown, ChevronUp, CloudDownload,
-  Compass, Download, ExternalLink, FolderUp, Globe, Headphones, Library,
-  LoaderCircle, MicVocal, Moon, Music2, PauseCircle, Play, PlusCircle,
-  Search, SlidersHorizontal, Sparkles, Square, Sun, Trash2, Upload, Volume2, WandSparkles, X
+  AudioLines, BookOpenText, Check, ChevronDown, ChevronUp, Download, FolderUp, Globe, Headphones,
+  Library, LoaderCircle, MicVocal, Moon, Music2, PauseCircle, Play, Search, SlidersHorizontal,
+  Sparkles, Square, Sun, Trash2, Upload, Volume2, WandSparkles
 } from "lucide-react";
-import {
-  API, AudioAsset, ExternalLibraryInfo, JobResult,
-  LibrarySearchResponse, RemoteAudioItem, StyleResult, Voice, callApi
-} from "../lib/api";
-
-const INITIAL_TEXT = "في قلب السودان، تبدأ حكاية الذهب الأبيض. تمتد حقول السمسم تحت أشعة الشمس، ويحمل المزارعون أحلامهم إلى موسم حصاد جديد.\n\nهنا تلتقي الأرض بالأمل، وتبدأ رحلة من الحقل إلى العالم.";
-
-const SCRIPT_TEMPLATES = [
-  {
-    label: "🎬 وثائقي سينمائي",
-    text: "في قلب السودان، تبدأ حكاية الذهب الأبيض. تمتد حقول السمسم تحت أشعة الشمس، ويحمل المزارعون أحلامهم إلى موسم حصاد جديد.\n\nهنا تلتقي الأرض بالأمل، وتبدأ رحلة من الحقل إلى العالم."
-  },
-  {
-    label: "📢 إعلان تجاري",
-    text: "هل تبحث عن قهوة صباحية تجمع بين الأصالة والمذاق الفريد؟ اكتشف خلطتنا المحمّصة بعناية لتمنحك طاقة وتركيزاً طوال اليوم. اطلبها الآن واستمتع بالتجربة!"
-  },
-  {
-    label: "🎙️ مقدمة بودكاست",
-    text: "أهلاً بكم في حلقة جديدة من بودكاست آفاق المعرفة. نصحبكم اليوم في جولة صوتية شيّقة نستكشف فيها كيف يغيّر الذكاء الاصطناعي مستقبل صناعة المحتوى العربي."
-  },
-  {
-    label: "📖 سرد قصصي",
-    text: "كان المساء هادئاً حين هبّت نسمة باردة فوق تلال المدينة القديمة، وأضاءت الفوانيس دروب الأسواق العتيقة التي تحكي قصص المسافرين عبر القرون."
-  }
-];
-
-const QUICK_SEARCH_TAGS = [
-  "سرد قصصي", "وثائقي سينمائي", "موسيقى هادئة", "مطر", "رعد", "أمواج بحر",
-  "رياح", "عصافير الصباح", "سكون الليل", "نار وحطب", "خيل", "خطوات",
-  "أجواء مقهى", "بيانو", "عود", "ناي", "طبول", "تشويق", "حزين", "حماسي"
-];
-
-const LOCAL_SYNONYMS: Record<string, string[]> = {
-  "سرد قصصي": ["سرد", "قصصي", "دافئ", "هادئة", "تأمل", "ليل", "نار", "كلاسيكي"],
-  "سرد": ["سرد", "قصصي", "دافئ", "هادئة", "وثائقية"],
-  "قصصي": ["سرد", "قصصي", "دافئ", "هادئة", "ليل", "نار", "كلاسيكي"],
-  "قصة": ["سرد", "قصصي", "دافئ", "هادئة", "ليل", "نار"],
-  "وثائقي": ["وثائقية", "سينمائية", "عميقة", "طبيعة", "عصافير", "رياح"],
-  "وثائقي سينمائي": ["وثائقية", "سينمائية", "عميقة", "طبيعة"],
-  "إعلان": ["إعلانية", "تقنية", "تفاؤل", "انتقال"],
-  "إعلان تجاري": ["إعلانية", "تقنية", "تفاؤل", "انتقال", "مقهى"],
-  "بودكاست": ["إعلانية", "تفاؤل", "سينمائية", "انتقال", "تنبيه"],
-  "حزين": ["وجدانية", "عاطفية", "هادئة", "مطر", "ليل"],
-  "حزينة": ["وجدانية", "عاطفية", "هادئة", "مطر"],
-  "حزن": ["وجدانية", "عاطفية", "هادئة"],
-  "فرح": ["تفاؤل", "إشراق", "عصافير"],
-  "سعيد": ["تفاؤل", "إشراق", "عصافير"],
-  "حماسي": ["حماسية", "ملحمية", "ضربة", "تصاعد", "خيل"],
-  "هادئ": ["هادئة", "روحانية", "سرد", "مطر", "ليل", "جدول"],
-  "موسيقى هادئة": ["هادئة", "روحانية", "سرد", "تفاؤل"],
-  "موسيقى": ["خلفية", "موسيقى", "سينمائية", "وثائقية", "سرد", "تفاؤل"],
-  "تشويق": ["غموض", "تشويق", "تصاعد", "ساعة", "نبضات"],
-  "غموض": ["غموض", "تشويق", "ليل", "رياح", "ساعة"],
-};
+import { API, AudioAsset, JobResult, StyleResult, Voice, callApi } from "../lib/api";
+import { firstSeconds, formatDuration, useScriptAnalysis } from "../lib/analysis";
+import { Book, BatchItem, BookChapter, MergedBook, parseBookFile } from "../lib/books";
+import { INITIAL_TEXT, SCRIPT_TEMPLATES } from "../lib/content";
+import PauseField from "../components/PauseField";
+import SoundLibraryDrawer, { DrawerRequest, DrawerSeed, LibraryMode } from "../components/SoundLibraryDrawer";
 
 type AppMode = "idle" | "working" | "ready" | "error";
 
-// ---- Book / script import -------------------------------------------------------------
-type BookChapter = { title: string; minutes?: number; text: string };
-type Book = { title: string; chapters: BookChapter[] };
-type BatchItem = {
-  index: number;
-  title: string;
-  status: "waiting" | "working" | "done" | "failed";
-  jobId?: string;
-  seconds?: number;
-  progress?: number;
-  error?: string;
-};
-type MergedBook = { jobId: string; seconds: number; chapters: { index: number; start_seconds: number }[] };
 
-// A line that is only "( ... )" is a stage direction. The server applies the same rule when generating:
-// pause words become silence, anything else (tone notes) is never spoken.
-const CUE_LINE = /^\s*[(（]\s*([^()（）\n]{1,140}?)\s*[)）]\s*$/;
-const TASHKEEL = /[\u064B-\u0652\u0670\u0640]/g;
-const NUM_WORDS: Record<string, number> = {
-  ثلاثة: 3, ثلاث: 3, أربعة: 4, أربع: 4, خمسة: 5, خمس: 5, ستة: 6, ست: 6,
-  سبعة: 7, سبع: 7, ثمانية: 8, ثماني: 8, ثمان: 8, تسعة: 9, تسع: 9, عشرة: 10, عشر: 10,
-};
 
-function cueSeconds(inner: string): number | null {
-  const s = inner.replace(TASHKEEL, "");
-  if (!/وقف|صمت|سكت/.test(s)) return null;
-  const digits = s.match(/(\d+(?:[.,]\d+)?)\s*(?:ثانية|ثواني|ثوان|ث(?![\u0600-\u06FF]))/);
-  if (digits) return Math.min(10, Math.max(0.2, parseFloat(digits[1].replace(",", "."))));
-  if (/ثانيتان|ثانيتين/.test(s)) return 2;
-  for (const [word, count] of Object.entries(NUM_WORDS)) {
-    if (new RegExp(`(?<![\u0600-\u06FF])${word}\\s*(?:ثوان|ثواني|ثانية)`).test(s)) return count;
-  }
-  return s.includes("قصير") ? 0.6 : s.includes("ختام") ? 2.5 : 1.2;
-}
-
-function summarizeCues(text: string): { pauses: number; notes: number; pauseSeconds: number } {
-  let pauses = 0;
-  let notes = 0;
-  let pauseSeconds = 0;
-  for (const line of text.split("\n")) {
-    const m = CUE_LINE.exec(line);
-    if (!m) continue;
-    const seconds = cueSeconds(m[1]);
-    if (seconds === null) notes += 1;
-    else {
-      pauses += 1;
-      pauseSeconds += seconds;
-    }
-  }
-  return { pauses, notes, pauseSeconds };
-}
-
-function stripCueLines(text: string): string {
-  return text
-    .split("\n")
-    .filter(line => !CUE_LINE.test(line))
-    .join("\n");
-}
-
-function parseBookFile(name: string, content: string): Book {
-  const looksHtml = /\.html?$/i.test(name) || /^\s*<(!doctype|html)/i.test(content);
-  if (looksHtml) {
-    // DOMParser never runs the page's scripts: the file is only read as data.
-    const doc = new DOMParser().parseFromString(content, "text/html");
-    doc.querySelectorAll("script,style,nav,aside,button,footer").forEach(el => el.remove());
-    const title = (doc.querySelector("h1")?.textContent || doc.title.split("|")[0] || name).trim();
-    const sections = Array.from(doc.querySelectorAll("section")).filter(sec => sec.querySelector("h2"));
-    const chapters: BookChapter[] = sections.map((sec, i) => {
-      const heading = sec.querySelector("h2")?.textContent?.trim() || `الفصل ${i + 1}`;
-      const minutes = Number(/نحو\s*(\d+)/.exec(sec.querySelector(".chapter-num")?.textContent || "")?.[1]) || undefined;
-      const lines = Array.from(sec.querySelectorAll("p"))
-        .map(el => (el.textContent || "").replace(/\s+/g, " ").trim())
-        .filter(Boolean);
-      return { title: heading, minutes, text: lines.join("\n\n") };
-    });
-    if (chapters.length) return { title, chapters };
-    const body = Array.from(doc.querySelectorAll("p"))
-      .map(el => (el.textContent || "").replace(/\s+/g, " ").trim())
-      .filter(Boolean)
-      .join("\n\n");
-    return { title, chapters: body ? [{ title: "النص", text: body }] : [] };
-  }
-  // Plain text / Markdown: chapters start at lines like "الفصل 3 ..." or "## ..."
-  const lines = content.replace(/\r/g, "").split("\n");
-  const heading = /^\s*(?:#{1,3}\s*)?(?:الفصل|Chapter)\s*[\u0660-\u0669\d]+.*$|^\s*#{1,3}\s+.+$/i;
-  const chapters: BookChapter[] = [];
-  let current: { title: string; body: string[] } | null = null;
-  for (const line of lines) {
-    if (heading.test(line)) {
-      if (current) chapters.push({ title: current.title, text: current.body.join("\n").trim() });
-      current = { title: line.replace(/^\s*#+\s*/, "").trim(), body: [] };
-    } else if (current) current.body.push(line);
-    else if (line.trim()) current = { title: "المقدمة", body: [line] };
-  }
-  if (current) chapters.push({ title: current.title, text: current.body.join("\n").trim() });
-  const real = chapters.filter(c => c.text);
-  return { title: name.replace(/\.[^.]+$/, ""), chapters: real.length ? real : [{ title: "النص", text: content.trim() }] };
-}
-
-// Rough spoken-length estimate: about half a second per word at 1x, plus the chosen pauses.
-const SECONDS_PER_WORD = 0.5;
-
-function estimateSeconds(rawText: string, speed: number, commaMs: number, sentenceMs: number, paragraphMs: number): number {
-  const cues = summarizeCues(rawText);
-  const t = stripCueLines(rawText).trim();
-  if (!t) return cues.pauseSeconds;
-  const words = t.split(/\s+/).filter(Boolean).length;
-  const commas = (t.match(/[،,؛;]/g) || []).length;
-  const sentences = (t.match(/[.؟!?]/g) || []).length;
-  const paragraphs = Math.max(0, t.split(/\n\s*\n/).filter(part => part.trim()).length - 1);
-  return (words * SECONDS_PER_WORD) / speed + (commas * commaMs + sentences * sentenceMs + paragraphs * paragraphMs) / 1000 + cues.pauseSeconds;
-}
-
-function formatDuration(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-// The opening of the script that should last about `seconds` when spoken.
-function firstSeconds(text: string, seconds: number, speed: number, commaMs: number, sentenceMs: number): string {
-  const out: string[] = [];
-  let elapsed = 0;
-  for (const word of stripCueLines(text).trim().split(/\s+/).filter(Boolean)) {
-    out.push(word);
-    elapsed += SECONDS_PER_WORD / speed;
-    if (/[،,؛;]$/.test(word)) elapsed += commaMs / 1000;
-    if (/[.؟!?]$/.test(word)) elapsed += sentenceMs / 1000;
-    if (elapsed >= seconds) break;
-  }
-  return out.join(" ");
-}
-
-// Slider and number box share one value, so what is shown is exactly what is sent.
-function PauseField(props: { id: string; label: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
-  const { id, label, value, min, max, step, onChange } = props;
-  const clamp = (n: number) => Math.min(max, Math.max(min, n));
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <div className="slider-number">
-        <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={e => onChange(Number(e.target.value))} />
-        <span className="num-wrap">
-          <input
-            type="number"
-            inputMode="numeric"
-            aria-label={`${label} بالمللي ثانية`}
-            min={min}
-            max={max}
-            step={1}
-            value={value}
-            onChange={e => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n)) onChange(clamp(Math.round(n)));
-            }}
-          />
-          <em>ms</em>
-        </span>
-      </div>
-    </div>
-  );
-}
 
 export default function Studio() {
   const [darkMode, setDarkMode] = useState(false);
@@ -280,25 +72,14 @@ export default function Studio() {
   const batchCancelRef = useRef(false);
   const previewAudio = useRef<HTMLAudioElement | null>(null);
   const previewCancelledRef = useRef<boolean>(false);
-  const searchAbortRef = useRef<AbortController | null>(null);
+
+  const analysis = useScriptAnalysis(edited, speed, commaPause, sentencePause, paragraphPause);
 
   // Proposal 4: Slide-Over Sound Library Drawer State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
-  const [libraryMode, setLibraryMode] = useState<"local" | "online" | "upload">("local");
-  const [selectedCategory, setSelectedCategory] = useState<string>("الكل");
-  const [localFilter, setLocalFilter] = useState<string>("");
-  const [onlineQuery, setOnlineQuery] = useState<string>("سرد قصصي");
-  const [onlineProvider, setOnlineProvider] = useState<
-    "all" | "openverse" | "pixabay" | "freesound" | "bbc" | "mixkit" | "zapsplat" | "ende" | "chosic" | "wikimedia"
-  >("all");
-  const [onlineResults, setOnlineResults] = useState<RemoteAudioItem[]>([]);
-  const [externalDirs, setExternalDirs] = useState<ExternalLibraryInfo[]>([]);
-  const [searchingOnline, setSearchingOnline] = useState<boolean>(false);
-  const [importingId, setImportingId] = useState<string>("");
-  const [customUrl, setCustomUrl] = useState<string>("");
-  const [customLabel, setCustomLabel] = useState<string>("");
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [uploadLabel, setUploadLabel] = useState<string>("");
+  const [drawerRequest, setDrawerRequest] = useState<DrawerRequest | null>(null);
+  const [drawerSeed, setDrawerSeed] = useState<DrawerSeed | null>(null);
+  const [libraryMode, setLibraryMode] = useState<LibraryMode>("local");
 
   // Restore draft and settings from localStorage on initial load
   useEffect(() => {
@@ -371,7 +152,7 @@ export default function Studio() {
         }
         if (initialStyle) {
           setStyle(initialStyle);
-          if (initialStyle.search_queries?.[0]) setOnlineQuery(initialStyle.search_queries[0]);
+          if (initialStyle.search_queries?.[0]) setDrawerSeed({ query: initialStyle.search_queries[0], search: false, nonce: Date.now() });
         }
         setHealth(
           v.voices.some(item => item.natural)
@@ -452,8 +233,8 @@ export default function Studio() {
       const fallback = "مرحبًا بكم في استوديو الصوت العربي";
       const sample =
         kind === "mix"
-          ? firstSeconds(edited, 10, speed, commaPause, sentencePause) || fallback
-          : (edited.trim().split(/[.؟!\n]/)[0] || "").slice(0, 140) || fallback;
+          ? firstSeconds(analysis?.spoken_text ?? "", 10, speed, commaPause, sentencePause) || fallback
+          : ((analysis?.spoken_text ?? edited).trim().split(/[.؟!\n]/)[0] || "").slice(0, 140) || fallback;
       const started = await callApi<JobResult>("/api/generate", {
         text: sample,
         voice,
@@ -667,9 +448,7 @@ export default function Studio() {
       if (result.recommended_speed) setSpeed(result.recommended_speed);
       if (result.search_queries?.length) {
         const topQuery = result.search_queries[0];
-        setOnlineQuery(topQuery);
-        setLocalFilter(topQuery);
-        void onSearchOnline(topQuery, onlineProvider);
+        setDrawerSeed({ query: topQuery, search: true, nonce: Date.now() });
       }
       setNotice(result.explanation);
     } catch (e) {
@@ -725,143 +504,16 @@ export default function Studio() {
     }
   }
 
-  async function onSearchOnline(
-    queryOverride?: string,
-    providerOverride?: "all" | "openverse" | "pixabay" | "freesound" | "bbc" | "mixkit" | "zapsplat" | "ende" | "chosic" | "wikimedia"
-  ) {
-    const q = (queryOverride ?? onlineQuery).trim();
-    const prov = providerOverride ?? onlineProvider;
-    if (queryOverride !== undefined) setOnlineQuery(queryOverride);
-    if (providerOverride !== undefined) setOnlineProvider(providerOverride);
-
-    if (searchAbortRef.current) {
-      searchAbortRef.current.abort();
-    }
-    const abortCtrl = new AbortController();
-    searchAbortRef.current = abortCtrl;
-
-    setSearchingOnline(true);
-    try {
-      const res = await callApi<LibrarySearchResponse>(
-        `/api/library/search?q=${encodeURIComponent(q || "موسيقى هادئة")}&provider=${encodeURIComponent(prov)}`,
-        undefined,
-        { signal: abortCtrl.signal }
-      );
-      setOnlineResults(res.results);
-      if (res.directories?.length) setExternalDirs(res.directories);
-    } catch (e) {
-      if (e instanceof Error && e.name === "AbortError") {
-        return;
-      }
-      setNotice(e instanceof Error ? e.message : "تعذر البحث في المكتبة العالمية");
-    } finally {
-      if (searchAbortRef.current === abortCtrl) {
-        setSearchingOnline(false);
-      }
-    }
-  }
-
-  async function onImportRemote(
-    url: string, label: string, kind: "music" | "effect", idKey: string,
-    origin?: { license?: string; source?: string; page_url?: string }
-  ) {
-    setImportingId(idKey);
-    try {
-      const res = await callApi<{ status: string; asset: AudioAsset }>("/api/library/import", {
-        url,
-        label,
-        kind,
-        category: origin?.source ? `مستوردة (${origin.source})` : "مستوردة",
-        license: origin?.license ?? "",
-        source: origin?.source ?? "",
-        source_url: origin?.page_url ?? url,
-      });
-      const updated = await callApi<{ assets: AudioAsset[] }>("/api/assets");
-      setAssets(updated.assets);
-      if (kind === "music") setMusicId(res.asset.id);
-      else setEffectId(res.asset.id);
-      setNotice(`تم استيراد «${res.asset.label}» وتفعيله بنجاح في مشروعك.`);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "فشل استيراد الملف الصوتي");
-    } finally {
-      setImportingId("");
-    }
-  }
-
-  async function onUploadLocalFile(kind: "music" | "effect") {
-    if (!uploadFile) return;
-    const idKey = `upload_${kind}`;
-    setImportingId(idKey);
-    try {
-      const defaultTitle = uploadFile.name.replace(/\.[^/.]+$/, "");
-      const form = new FormData();
-      form.append("file", uploadFile);
-      form.append("label", uploadLabel.trim() || defaultTitle);
-      form.append("kind", kind);
-      form.append("category", "ملفات مرفوعة");
-      const response = await fetch(`${API}/api/library/upload-file`, { method: "POST", body: form });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(typeof body.detail === "string" ? body.detail : `فشل الرفع (${response.status})`);
-      }
-      const res = (await response.json()) as { status: string; asset: AudioAsset };
-      const updated = await callApi<{ assets: AudioAsset[] }>("/api/assets");
-      setAssets(updated.assets);
-      if (kind === "music") setMusicId(res.asset.id);
-      else setEffectId(res.asset.id);
-      setUploadFile(null);
-      setUploadLabel("");
-      setNotice(`تم رفع واستيراد «${res.asset.label}» وتفعيله بنجاح في مشروعك.`);
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "فشل رفع الملف الصوتي");
-    } finally {
-      setImportingId("");
-    }
-  }
-
-  function openSoundDrawer(modeToOpen: "local" | "online" | "upload" = "local", searchSeed?: string) {
-    setLibraryMode(modeToOpen);
+  function openSoundDrawer(modeToOpen: LibraryMode = "local", searchSeed?: string) {
+    setDrawerRequest({ mode: modeToOpen, query: searchSeed, nonce: Date.now() });
     setIsDrawerOpen(true);
-    if (searchSeed !== undefined) {
-      setLocalFilter(searchSeed);
-      setOnlineQuery(searchSeed);
-      void onSearchOnline(searchSeed, onlineProvider);
-    } else if (onlineResults.length === 0) {
-      const defaultQ = style?.search_queries?.[0] || onlineQuery;
-      void onSearchOnline(defaultQ, onlineProvider);
-    }
   }
-
-  useEffect(() => {
-    const q = localFilter.trim();
-    if (q.length < 2) return;
-    const timer = window.setTimeout(() => {
-      void onSearchOnline(q, onlineProvider);
-    }, 450);
-    return () => window.clearTimeout(timer);
-  }, [localFilter]);
 
   const done = mode === "ready" && job?.job_id;
   const disabled = mode === "working" || busyAction !== "";
   const music = assets.filter(a => a.kind === "music");
   const effects = assets.filter(a => a.kind === "effect");
-  const categories = ["الكل", ...Array.from(new Set(assets.map(a => a.category || "عام")))];
 
-  const filteredLocalAssets = assets.filter(a => {
-    const matchesCat = selectedCategory === "الكل" || (a.category || "عام") === selectedCategory;
-    const q = localFilter.trim();
-    if (!q) return matchesCat;
-    const wordParts = q.split(/\s+/).filter(w => w.length >= 2);
-    const terms = [
-      q,
-      ...(LOCAL_SYNONYMS[q] || []),
-      ...wordParts,
-      ...wordParts.flatMap(w => LOCAL_SYNONYMS[w] || []),
-    ];
-    const blob = `${a.label} ${a.category || ""}`;
-    const matchesSearch = terms.some(t => blob.includes(t));
-    return matchesCat && matchesSearch;
-  });
 
   const activeMusicAsset = music.find(m => m.id === musicId);
   const activeEffectAsset = effects.find(f => f.id === effectId);
@@ -874,8 +526,8 @@ export default function Studio() {
         <audio key={previewClip.key} controls autoPlay src={previewClip.url} />
       </div>
     ) : null;
-  const cueInfo = summarizeCues(edited);
-  const estSeconds = estimateSeconds(edited, speed, commaPause, sentencePause, paragraphPause);
+  const cueInfo = { pauses: analysis?.pauses ?? 0, notes: analysis?.notes ?? 0, pauseSeconds: analysis?.pause_seconds ?? 0 };
+  const estSeconds = analysis?.estimated_seconds ?? 0;
 
   const recommendedMusicObjects = (style?.recommended_music_ids || [])
     .map(id => music.find(m => m.id === id))
@@ -1012,7 +664,7 @@ export default function Studio() {
         <button
           type="button"
           className={`rail-icon ${isDrawerOpen && libraryMode === "online" ? "rail-selected" : ""}`}
-          title="البحث في 9 منصات صوتية عالمية"
+          title="البحث في المنصات الصوتية العالمية"
           onClick={() => openSoundDrawer("online")}
         >
           <Globe size={20} />
@@ -1046,7 +698,7 @@ export default function Studio() {
                 استوديو الصوت العربي <span>الذكي</span>
               </h1>
               <div className="topbar-subtitle hide-sm">
-                تحرير وتشكيل النصوص • أصوات Google HD & Edge • تحليل المشاهد الصوتية ومزج المؤثرات (CC0)
+                تحرير وتشكيل النصوص • أصوات Google HD & Edge • تحليل المشاهد الصوتية ومزج المؤثرات
               </div>
             </div>
           </div>
@@ -1059,7 +711,7 @@ export default function Studio() {
             >
               <Library size={15} />
               <span>المكتبة</span>
-              <span className="hide-sm">&nbsp;({assets.length} مدمج + 9 منصات)</span>
+              <span className="hide-sm">&nbsp;({assets.length} مدمج + منصات عالمية)</span>
             </button>
 
             <button
@@ -1593,7 +1245,7 @@ export default function Studio() {
                     {style.search_queries && style.search_queries.length > 0 && (
                       <div>
                         <small style={{ fontWeight: 600, color: "var(--text-secondary)", marginBottom: "5px", display: "block" }}>
-                          🌐 جلب مؤثرات إضافية من المنصات الـ 9 حسب مشاهد النص:
+                          🌐 جلب مؤثرات إضافية من المنصات العالمية حسب مشاهد النص:
                         </small>
                         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                           {style.search_queries.map(sq => (
@@ -1739,7 +1391,7 @@ export default function Studio() {
                         onClick={() => openSoundDrawer("local", style?.search_queries?.[0] || "")}
                       >
                         <Globe size={13} />
-                        تصفّح المؤثرات والمنصات الـ 9
+                        تصفّح المؤثرات والمنصات
                       </button>
                     </div>
                   </div>
@@ -1824,550 +1476,23 @@ export default function Studio() {
         )}
       </div>
 
-      {/* =================================================================
-          PROPOSAL 4: SLIDE-OVER SOUND EFFECTS & MUSIC LIBRARY DRAWER
-         ================================================================= */}
-      {isDrawerOpen && (
-        <div
-          className="drawer-backdrop"
-          onClick={e => {
-            if (e.target === e.currentTarget) setIsDrawerOpen(false);
-          }}
-        >
-          <aside className="drawer-panel" aria-label="مكتبة المؤثرات الصوتية والموسيقى المجانية">
-            {/* Drawer Header */}
-            <div className="drawer-header">
-              <div>
-                <h2>
-                  <Library size={20} style={{ color: "var(--primary)" }} />
-                  مكتبة المؤثرات الصوتية والموسيقى المجانية (CC0)
-                </h2>
-                <div className="panel-subtitle">
-                  بحث ذكي بالعربية أو الإنجليزية مرتبط بـ 9 منصات عالمية مع فلترة النتائج غير المتطابقة
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => setIsDrawerOpen(false)}
-              >
-                <X size={16} /> إغلاق
-              </button>
-            </div>
-
-            {/* Drawer Mode Tabs */}
-            <div className="drawer-tabs">
-              <button
-                type="button"
-                className={`chip-btn ${libraryMode === "local" ? "active" : ""}`}
-                onClick={() => setLibraryMode("local")}
-              >
-                <Search size={14} />
-                البحث الشامل السريع ({assets.length} مدمج + المنصات العالمية)
-              </button>
-              <button
-                type="button"
-                className={`chip-btn ${libraryMode === "online" ? "active" : ""}`}
-                onClick={() => {
-                  setLibraryMode("online");
-                  if (onlineResults.length === 0) void onSearchOnline(onlineQuery);
-                }}
-              >
-                <Globe size={14} />
-                تصفّح المنصات الـ 9 حسب المزوّد (Pixabay / BBC / Freesound / Openverse...)
-              </button>
-              <button
-                type="button"
-                className={`chip-btn ${libraryMode === "upload" ? "active" : ""}`}
-                onClick={() => {
-                  if (isPublicMode) {
-                    setNotice("ميزة الرفع والاستيراد المباشر معطّلة في وضع المشاركة العامة لحماية موارد الخادم.");
-                    return;
-                  }
-                  setLibraryMode("upload");
-                }}
-                title={isPublicMode ? "معطّل في النسخة العامة" : ""}
-                style={isPublicMode ? { opacity: 0.6 } : undefined}
-              >
-                <Upload size={14} />
-                {isPublicMode ? "رفع واستيراد (معطّل في النسخة العامة)" : "رفع ملف من جهازك أو استيراد رابط"}
-              </button>
-            </div>
-
-            {/* Drawer Scrollable Body */}
-            <div className="drawer-body">
-              {libraryMode === "local" && (
-                <>
-                  <div className="search-bar">
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={localFilter}
-                      onChange={e => setLocalFilter(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === "Enter" && localFilter.trim()) {
-                          void onSearchOnline(localFilter.trim(), onlineProvider);
-                        }
-                      }}
-                      placeholder="ابحث بالعربية أو الإنجليزية (مثال: سرد قصصي، وثائقي، مطر، رعد، أمواج، مقهى، بيانو، عود...)"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={searchingOnline}
-                      onClick={() => {
-                        const q = localFilter.trim() || onlineQuery;
-                        void onSearchOnline(q, onlineProvider);
-                      }}
-                    >
-                      {searchingOnline ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}
-                      {searchingOnline ? "جاري البحث..." : "بحث شامل"}
-                    </button>
-                  </div>
-
-                  {/* Script-specific suggested searches */}
-                  {style?.search_queries && style.search_queries.length > 0 && (
-                    <div className="quick-tags" style={{ marginBottom: "8px" }}>
-                      <span style={{ fontSize: "11.5px", color: "var(--primary)", fontWeight: 600 }}>
-                        ✨ مقترح لنصك الحالي:
-                      </span>
-                      {style.search_queries.map(sq => (
-                        <button
-                          key={sq}
-                          type="button"
-                          className={`cat-pill ${localFilter === sq ? "active" : ""}`}
-                          onClick={() => {
-                            setLocalFilter(sq);
-                            void onSearchOnline(sq, onlineProvider);
-                          }}
-                        >
-                          {sq}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Quick Search Tags */}
-                  <div className="quick-tags">
-                    <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>بحث فوري:</span>
-                    {QUICK_SEARCH_TAGS.map(tag => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="tag-pill"
-                        onClick={() => {
-                          setLocalFilter(tag);
-                          void onSearchOnline(tag, onlineProvider);
-                        }}
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Category Filter Pills */}
-                  <div className="library-tabs">
-                    {categories.map(cat => (
-                      <button
-                        key={cat}
-                        type="button"
-                        className={`cat-pill ${selectedCategory === cat ? "active" : ""}`}
-                        onClick={() => setSelectedCategory(cat)}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Built-in & Imported Assets Grid */}
-                  {filteredLocalAssets.length > 0 && (
-                    <div className="library-grid">
-                      {filteredLocalAssets.map(item => {
-                        const isSelected =
-                          (item.kind === "music" && musicId === item.id) ||
-                          (item.kind === "effect" && effectId === item.id);
-                        return (
-                          <div key={item.id} className={`sound-card ${isSelected ? "selected-card" : ""}`}>
-                            <div className="sound-card-top">
-                              <div>
-                                <div className="sound-card-title">{item.label}</div>
-                                <small style={{ color: "var(--muted)", fontSize: "11px" }}>
-                                  {item.category || (item.kind === "music" ? "موسيقى" : "مؤثر")}
-                                </small>
-                              </div>
-                              <span
-                                className={`sound-badge ${item.origin === "procedural" ? "cc0" : "license-check"}`}
-                                title={item.license}
-                              >
-                                {item.origin === "procedural" ? "مدمج CC0" : "راجع الرخصة"}
-                              </span>
-                            </div>
-                            <audio
-                              className="asset-player"
-                              controls
-                              preload="none"
-                              src={`${API}/api/assets/${item.id}/preview`}
-                            />
-                            <div className="sound-actions">
-                              <button
-                                type="button"
-                                className={`btn ${isSelected ? "btn-primary" : "btn-secondary"}`}
-                                onClick={() => {
-                                  if (item.kind === "music") {
-                                    setMusicId(isSelected ? "none" : item.id);
-                                    setNotice(
-                                      isSelected
-                                        ? "تم إلغاء الخلفية الموسيقية."
-                                        : `تم اختيار الخلفية الموسيقية: ${item.label}`
-                                    );
-                                  } else {
-                                    setEffectId(isSelected ? "none" : item.id);
-                                    setNotice(
-                                      isSelected
-                                        ? "تم إلغاء المؤثر الصوتي."
-                                        : `تم اختيار المؤثر الصوتي: ${item.label}`
-                                    );
-                                  }
-                                }}
-                              >
-                                <Check size={13} />
-                                {isSelected
-                                  ? "مُفعّل حالياً (إلغاء)"
-                                  : item.kind === "music"
-                                  ? "+ تعيين كخلفية موسيقية"
-                                  : "+ تعيين كمؤثر صوتي"}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Live Online Results when searching */}
-                  {(localFilter.trim().length >= 2 || onlineResults.length > 0) && (
-                    <div style={{ marginTop: "20px" }}>
-                      <div className="editor-box-header" style={{ marginBottom: "10px" }}>
-                        <label className="field-label">
-                          🌐 نتائج المنصات العالمية المباشرة ({onlineResults.length} مقطع صوتي مطابق)
-                        </label>
-                        <span className="badge-soft">
-                          {searchingOnline ? "جاري الجلب..." : "استماع واستيراد بضغطة زر"}
-                        </span>
-                      </div>
-                      {searchingOnline && onlineResults.length === 0 ? (
-                        <div className="help">
-                          <LoaderCircle size={15} className="spin" />
-                          <span>جاري البحث في 9 منصات صوتية عالمية...</span>
-                        </div>
-                      ) : (
-                        <div className="library-grid">
-                          {onlineResults.map(item => {
-                            const streamSrc = item.url.startsWith("/") ? `${API}${item.url}` : item.url;
-                            return (
-                              <div key={item.id} className="sound-card">
-                                <div className="sound-card-top">
-                                  <div>
-                                    <div className="sound-card-title">{item.title}</div>
-                                    <small style={{ color: "var(--muted)", fontSize: "11px" }}>
-                                      {item.source} {item.duration_seconds ? `• ${item.duration_seconds}s` : ""}
-                                    </small>
-                                  </div>
-                                  <span className="sound-badge cc0">{item.license}</span>
-                                </div>
-                                <audio className="asset-player" controls preload="none" src={streamSrc} />
-                                <div className="sound-actions">
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary"
-                                    disabled={importingId !== ""}
-                                    onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx", item)}
-                                  >
-                                    {importingId === item.id + "_fx" ? (
-                                      <LoaderCircle size={13} className="spin" />
-                                    ) : (
-                                      <CloudDownload size={13} />
-                                    )}
-                                    + كمؤثر
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="btn btn-outline"
-                                    disabled={importingId !== ""}
-                                    onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg", item)}
-                                  >
-                                    {importingId === item.id + "_bg" ? (
-                                      <LoaderCircle size={13} className="spin" />
-                                    ) : (
-                                      <PlusCircle size={13} />
-                                    )}
-                                    + كموسيقى
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {libraryMode === "online" && (
-                <>
-                  <div className="cat-pills">
-                    {(
-                      [
-                        { id: "all", label: `🌐 كل المنصات المتاحة (${Object.values(providers).filter(Boolean).length || 9})` },
-                        { id: "openverse", label: "🆓 Openverse" },
-                        { id: "pixabay", label: "🔊 Pixabay" },
-                        { id: "freesound", label: "🎧 Freesound" },
-                        { id: "bbc", label: "🎙️ BBC Sound Effects" },
-                        { id: "mixkit", label: "🎚️ Mixkit" },
-                        { id: "zapsplat", label: "⚡ ZapSplat" },
-                        { id: "ende", label: "🎬 Ende.app" },
-                        { id: "chosic", label: "🎵 Chosic" },
-                        { id: "wikimedia", label: "📚 Wikimedia CC0" },
-                      ] as const
-                    ).map(p => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className={`cat-pill ${onlineProvider === p.id ? "active" : ""}`}
-                        disabled={p.id !== "all" && providers[p.id] === false}
-                        title={
-                          p.id !== "all" && providers[p.id] === false
-                            ? "معطّلة: لا توجد واجهة برمجية رسمية. فعّلها بإضافة ALLOW_SCRAPING=1 إلى backend/.env"
-                            : undefined
-                        }
-                        onClick={() => void onSearchOnline(onlineQuery, p.id)}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="search-bar">
-                    <input
-                      type="text"
-                      className="search-input"
-                      value={onlineQuery}
-                      onChange={e => setOnlineQuery(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === "Enter") void onSearchOnline();
-                      }}
-                      placeholder="ابحث بالعربية أو الإنجليزية في المنصات العالمية التسع..."
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={searchingOnline}
-                      onClick={() => void onSearchOnline()}
-                    >
-                      {searchingOnline ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}
-                      {searchingOnline ? "جاري البحث..." : "بحث"}
-                    </button>
-                  </div>
-
-                  <div className="quick-tags">
-                    <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>وسوم سريعة:</span>
-                    {QUICK_SEARCH_TAGS.map(tag => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="tag-pill"
-                        onClick={() => void onSearchOnline(tag)}
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-
-                  {onlineResults.length > 0 ? (
-                    <div className="library-grid">
-                      {onlineResults.map(item => {
-                        const streamSrc = item.url.startsWith("/") ? `${API}${item.url}` : item.url;
-                        return (
-                          <div key={item.id} className="sound-card">
-                            <div className="sound-card-top">
-                              <div>
-                                <div className="sound-card-title">{item.title}</div>
-                                <small style={{ color: "var(--muted)", fontSize: "11px" }}>
-                                  {item.source} {item.size_kb ? `• ${item.size_kb} KB` : ""}{" "}
-                                  {item.duration_seconds ? `• ${item.duration_seconds}s` : ""}
-                                </small>
-                              </div>
-                              <span className="sound-badge cc0">{item.license}</span>
-                            </div>
-                            <audio className="asset-player" controls preload="none" src={streamSrc} />
-                            <div className="sound-actions">
-                              <button
-                                type="button"
-                                className="btn btn-secondary"
-                                disabled={importingId !== ""}
-                                onClick={() => void onImportRemote(item.url, item.title, "effect", item.id + "_fx", item)}
-                              >
-                                {importingId === item.id + "_fx" ? (
-                                  <LoaderCircle size={13} className="spin" />
-                                ) : (
-                                  <CloudDownload size={13} />
-                                )}
-                                استيراد كمؤثر
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-outline"
-                                disabled={importingId !== ""}
-                                onClick={() => void onImportRemote(item.url, item.title, "music", item.id + "_bg", item)}
-                              >
-                                {importingId === item.id + "_bg" ? (
-                                  <LoaderCircle size={13} className="spin" />
-                                ) : (
-                                  <PlusCircle size={13} />
-                                )}
-                                استيراد كموسيقى
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="help">
-                      <Compass size={16} />
-                      <span>اختر أحد الوسوم السريعة أعلاه أو اكتب كلمة البحث لاستعراض آلاف المؤثرات المجانية.</span>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {libraryMode === "upload" && (
-                <>
-                  <div className="editor-box" style={{ marginBottom: "16px" }}>
-                    <div className="editor-box-header">
-                      <label className="field-label">1. رفع ملف صوتي من جهازك (MP3 / WAV / OGG / M4A / FLAC)</label>
-                      <span className="badge-soft">يُدمج بدقة 24kHz WAV</span>
-                    </div>
-                    <div className="search-bar" style={{ marginTop: "10px", marginBottom: 0 }}>
-                      <input
-                        type="text"
-                        className="search-input"
-                        value={uploadLabel}
-                        onChange={e => setUploadLabel(e.target.value)}
-                        placeholder="اسم المؤثر أو الموسيقى (اختياري)"
-                      />
-                      <input
-                        type="file"
-                        accept="audio/*,.mp3,.wav,.ogg,.m4a,.flac"
-                        className="search-input"
-                        onChange={e => setUploadFile(e.target.files?.[0] || null)}
-                        style={{ padding: "7px 10px" }}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={!uploadFile || importingId !== ""}
-                        onClick={() => void onUploadLocalFile("effect")}
-                      >
-                        {importingId === "upload_effect" ? <LoaderCircle size={14} className="spin" /> : <Upload size={14} />}
-                        رفع كمؤثر
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        disabled={!uploadFile || importingId !== ""}
-                        onClick={() => void onUploadLocalFile("music")}
-                      >
-                        {importingId === "upload_music" ? <LoaderCircle size={14} className="spin" /> : <PlusCircle size={14} />}
-                        رفع كموسيقى
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="editor-box" style={{ marginBottom: "18px" }}>
-                    <div className="editor-box-header">
-                      <label className="field-label">2. استيراد مباشر عبر رابط صوتي أو رابط صفحة (Chosic / Ende / MP3)</label>
-                      <span className="badge-soft">استيراد فوري</span>
-                    </div>
-                    <div className="search-bar" style={{ marginTop: "10px", marginBottom: 0 }}>
-                      <input
-                        type="text"
-                        className="search-input"
-                        value={customLabel}
-                        onChange={e => setCustomLabel(e.target.value)}
-                        placeholder="اسم المقطع (مثال: صوت رياح)"
-                      />
-                      <input
-                        type="url"
-                        className="search-input"
-                        value={customUrl}
-                        onChange={e => setCustomUrl(e.target.value)}
-                        placeholder="https://..."
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={!customUrl.trim() || importingId !== ""}
-                        onClick={() =>
-                          void onImportRemote(customUrl.trim(), customLabel.trim() || "مؤثر خارجي", "effect", "custom_fx")
-                        }
-                      >
-                        {importingId === "custom_fx" ? <LoaderCircle size={14} className="spin" /> : <CloudDownload size={14} />}
-                        إضافة كمؤثر
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-outline"
-                        disabled={!customUrl.trim() || importingId !== ""}
-                        onClick={() =>
-                          void onImportRemote(customUrl.trim(), customLabel.trim() || "موسيقى خارجية", "music", "custom_bg")
-                        }
-                      >
-                        {importingId === "custom_bg" ? <LoaderCircle size={14} className="spin" /> : <PlusCircle size={14} />}
-                        إضافة كموسيقى
-                      </button>
-                    </div>
-                  </div>
-
-                  {externalDirs.length > 0 && (
-                    <>
-                      <label className="field-label" style={{ display: "block", marginBottom: "8px" }}>
-                        دليل المكتبات الصوتية العالمية المربوطة ({externalDirs.length} منصة)
-                      </label>
-                      <div className="ext-dirs">
-                        {externalDirs.map(dir => (
-                          <div key={dir.name} className="ext-card">
-                            <b>
-                              <span>{dir.name}</span>
-                              <span className="sound-badge cc0">{dir.license}</span>
-                            </b>
-                            <small>{dir.description}</small>
-                            <a href={dir.url} target="_blank" rel="noreferrer">
-                              فتح الموقع <ExternalLink size={12} />
-                            </a>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Drawer Footer */}
-            <div className="drawer-footer">
-              <div>
-                الخلفية المفعّلة: <strong>{activeMusicAsset ? activeMusicAsset.label : "بدون موسيقى"}</strong> • المؤثر المفعّل:{" "}
-                <strong>{activeEffectAsset ? activeEffectAsset.label : "بدون مؤثر"}</strong>
-              </div>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setIsDrawerOpen(false)}>
-                <Check size={14} /> تم الاختيار والعودة للاستوديو
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
+      <SoundLibraryDrawer
+        open={isDrawerOpen}
+        onClose={() => setIsDrawerOpen(false)}
+        request={drawerRequest}
+        seed={drawerSeed}
+        assets={assets}
+        onAssetsChanged={setAssets}
+        musicId={musicId}
+        effectId={effectId}
+        onSelectMusic={setMusicId}
+        onSelectEffect={setEffectId}
+        notify={setNotice}
+        style={style}
+        isPublicMode={isPublicMode}
+        providers={providers}
+        onModeChange={setLibraryMode}
+      />
     </div>
   );
 }

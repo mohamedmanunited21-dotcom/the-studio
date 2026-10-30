@@ -1731,3 +1731,14 @@ body:has(.app-shell[data-theme="dark"]) {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+.license-line {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 2px 0 6px;
+}
+
+.license-line a {
+  color: var(--primary);
+}

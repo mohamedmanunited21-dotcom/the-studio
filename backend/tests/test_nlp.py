@@ -116,3 +116,14 @@ def test_not_misread():
     assert "إِلَّا" not in _nn("النسبة 3:2")       # a ratio is not a time
     assert "مِنْ" not in _nn("32/45")             # not a date
     assert _nn("0501234567").startswith("صِفْر خَمْسَة")  # phone numbers digit by digit
+
+
+def test_analyze_script_matches_renderer_rules():
+    from app.nlp import analyze_script
+    text = "مرحبا بكم.\n(وقفة قصيرة)\nفي 3 أيام.\n(بصوت أخفض)\n\nالخاتمة."
+    result = analyze_script(text, speed=1.0, comma_ms=0, sentence_ms=400, paragraph_ms=1000)
+    assert result["pauses"] == 1 and result["notes"] == 1 and result["pause_seconds"] == 0.6
+    assert "(وقفة" not in result["spoken_text"] and "مرحبا" in result["spoken_text"]
+    assert result["passages"] == 3
+    # 6 spoken words x 0.5 s + the 0.6 s cue (which replaces the sentence gap, as in the renderer) + one paragraph gap
+    assert result["estimated_seconds"] == round(6 * 0.5 + 0.6 + 1.0, 1)
