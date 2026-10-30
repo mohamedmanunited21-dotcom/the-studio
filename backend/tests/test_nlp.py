@@ -81,3 +81,38 @@ def test_glossary_overrides_dictionary_but_not_manual_harakat():
     assert apply_glossary("سيسم", {"سيسم": "سِيسَم"}) == "سِيسَم"
     assert apply_glossary("سِيسَم", {"سيسم": "x"}) == "سِيسَم"
     assert apply_glossary("سيسم", None) == "سيسم"
+
+
+import pytest as _pytest
+
+from app.nlp import normalize_numbers as _nn
+
+
+@_pytest.mark.parametrize("text, expected", [
+    ("الساعة 10:30", "الْعَاشِرَة وَالنِّصْف"),
+    ("14:45", "الثَّالِثَة إِلَّا رُبْعًا مَسَاءً"),
+    ("9:00", "التَّاسِعَة"),
+    ("8:07", "الثَّامِنَة وَسَبْعَة دَقَائِق"),
+    ("الفصل 3", "الفصل الثَّالِث"),
+    ("والفصل 11", "والفصل الْحَادِي عَشَر"),
+    ("الحلقة 21", "الحلقة الْحَادِيَة وَالْعِشْرُون"),
+    ("15/10/2026", "الْخَامِس عَشَر مِنْ أُكْتُوبَر"),
+    ("$100", "مِئَة دُولَار"),
+    ("2$", "دُولَارَان"),
+    ("5$", "خَمْسَة دُولَارَات"),
+    ("250 ر.س", "مِئَتَان وَخَمْسُون رِيَالًا"),
+    ("1 ﷼", "رِيَال وَاحِد"),
+    ("1/2 كوب", "نِصْف كوب"),
+    ("¾", "ثَلَاثَة أَرْبَاع"),
+    ("-5 درجات", "سَالِب خَمْسَة درجات"),
+    ("من 10-20 صفحة", "عَشَرَة إِلَى عِشْرُون"),
+])
+def test_spoken_forms(text, expected):
+    assert expected in _nn(text)
+
+
+def test_not_misread():
+    assert "إِلَى" not in _nn("5-3=2")          # arithmetic is not a range
+    assert "إِلَّا" not in _nn("النسبة 3:2")       # a ratio is not a time
+    assert "مِنْ" not in _nn("32/45")             # not a date
+    assert _nn("0501234567").startswith("صِفْر خَمْسَة")  # phone numbers digit by digit

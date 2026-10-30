@@ -37,7 +37,7 @@ def test_key_in_header_and_model_remembered(monkeypatch, tmp_path):
     monkeypatch.setattr(tts.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(tts, "_last_good_model", None)
     monkeypatch.setattr(tts, "GEMINI_TTS_MODELS", ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"])
-    monkeypatch.setattr(tts.Path, "resolve", lambda self: tmp_path / "app" / "tts.py")  # keep the cache out of the repo
+    monkeypatch.setattr(tts, "CACHE_DIR", tmp_path / "cache")  # keep the cache out of the repo
     tts._gemini_tts_synthesize("نص أول", "ar-XA-Chirp3-HD-Kore", 1.0, tmp_path / "a.wav", tmp_path, api_key="SECRET")
     assert all("SECRET" not in r.full_url for r in seen)
     assert all(r.get_header("X-goog-api-key") == "SECRET" for r in seen)
