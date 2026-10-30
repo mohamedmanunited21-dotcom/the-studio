@@ -161,12 +161,24 @@ def available_voices() -> list[dict]:
     return voices
 
 
-GEMINI_TTS_MODELS = [
+_DEFAULT_GEMINI_TTS_MODELS = [
     "gemini-3.8-flash-tts",
     "gemini-3.8-flash-lite-tts",
     "gemini-3.1-flash-tts-preview",
     "gemini-2.5-flash-preview-tts",
 ]
+# Override with GEMINI_TTS_MODELS=model-a,model-b in backend/.env when Google renames or retires a model.
+GEMINI_TTS_MODELS = [m.strip() for m in os.getenv("GEMINI_TTS_MODELS", "").split(",") if m.strip()] or _DEFAULT_GEMINI_TTS_MODELS
+# Style instruction sent before the text, in Google's documented "{instruction}: {text}" form.
+GEMINI_TTS_INSTRUCTION = os.getenv("GEMINI_TTS_INSTRUCTION", "اقرأ النص التالي باللغة العربية الفصحى بوضوح")
+_last_good_model: str | None = None  # the model that answered last time is tried first
+
+
+def _models_in_order() -> list[str]:
+    if _last_good_model in GEMINI_TTS_MODELS:
+        return [_last_good_model] + [m for m in GEMINI_TTS_MODELS if m != _last_good_model]
+    return list(GEMINI_TTS_MODELS)
+
 
 FEMALE_GOOGLE_VOICES = {
     "Achernar", "Aoede", "Autonoe", "Callirrhoe", "Despina", "Erinome",
@@ -183,14 +195,14 @@ def _gemini_tts_synthesize(text: str, voice_name: str, speed: float, wav_path: P
     # Check local TTS cache first to save API quota and return instant previews
     cache_dir = Path(__file__).resolve().parent.parent / "assets" / "tts_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_key = hashlib.sha256(f"{short_voice}|{round(speed, 2)}|{text.strip()}".encode("utf-8")).hexdigest()[:24]
+    cache_key = hashlib.sha256(f"{short_voice}|{round(speed, 2)}|{GEMINI_TTS_INSTRUCTION}|{text.strip()}".encode("utf-8")).hexdigest()[:24]
     cached_wav = cache_dir / f"{cache_key}.wav"
     if cached_wav.is_file() and cached_wav.stat().st_size > 1000:
         shutil.copyfile(cached_wav, wav_path)
         return
 
     body = json.dumps({
-        "contents": [{"role": "user", "parts": [{"text": f"اقرأ النص التالي باللغة العربية الفصحى بوضوح: {text}"}]}],
+        "contents": [{"role": "user", "parts": [{"text": f"{GEMINI_TTS_INSTRUCTION}: {text}" if GEMINI_TTS_INSTRUCTION else text}]}],
         "generationConfig": {
             "responseModalities": ["AUDIO"],
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": short_voice}}},
@@ -201,6 +213,7 @@ def _gemini_tts_synthesize(text: str, voice_name: str, speed: float, wav_path: P
     if not keys:
         raise RuntimeError("لم يتم العثور على مفتاح Google TTS API.")
 
+    global _last_good_model
     payload = None
     last_http_code = 0
 
@@ -208,12 +221,14 @@ def _gemini_tts_synthesize(text: str, voice_name: str, speed: float, wav_path: P
     for current_key in keys:
         if payload is not None:
             break
-        for model_name in GEMINI_TTS_MODELS:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={current_key}"
-            req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+        for model_name in _models_in_order():
+            # The key travels in a header, never in the URL, so it cannot leak into proxy or server logs.
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json", "x-goog-api-key": current_key})
             try:
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     payload = json.loads(resp.read().decode("utf-8"))
+                    _last_good_model = model_name
                     break
             except urllib.error.HTTPError as exc:
                 last_http_code = exc.code
