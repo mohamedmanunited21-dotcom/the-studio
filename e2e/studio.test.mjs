@@ -14,7 +14,13 @@ const check = (name, ok, detail = "", soft = false) => {
 };
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+// STUDIO_PASSWORD: the hosted copy asks for a password (any user name is accepted).
+const password = process.env.STUDIO_PASSWORD;
+const context = await browser.newContext({
+  viewport: { width: 1400, height: 1000 },
+  ...(password ? { httpCredentials: { username: "studio", password } } : {}),
+});
+const page = await context.newPage();
 const errors = [];
 page.on("pageerror", e => errors.push(String(e)));
 page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
@@ -73,7 +79,7 @@ if (ready) {
   const links = await page.locator(".download-actions a").evaluateAll(as => as.map(a => a.getAttribute("href")));
   check("download links include credits", links.some(h => h.endsWith("/credits")), links.join(" "));
   for (const href of links) {
-    const r = await page.request.get(href);
+    const r = await page.request.get(new URL(href, BASE).href);
     check(`download ${href.split("/").pop()} works`, r.ok(), String(r.status()));
     if (href.endsWith("/credits")) check("credits name the chosen music", (await r.text()).includes("خلفية حماسية ملحمية"));
   }

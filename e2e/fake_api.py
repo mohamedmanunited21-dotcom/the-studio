@@ -3,7 +3,7 @@
 Everything else (text processing, jobs, mixing, loudness, downloads, the sound library) is the real code.
 Usage: python e2e/fake_api.py   (listens on 127.0.0.1:8000)
 """
-import subprocess, sys, time
+import os, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
@@ -20,4 +20,4 @@ audio.synthesize = fake
 main.available_voices = lambda: VOICES
 tts.available_voices = lambda: VOICES
 import uvicorn
-uvicorn.run(main.app, host="127.0.0.1", port=8000, log_level="warning")
+uvicorn.run(main.app, host="127.0.0.1", port=int(os.getenv("PORT", "8000")), log_level="warning")
