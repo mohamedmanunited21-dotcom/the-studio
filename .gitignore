@@ -24,3 +24,4 @@ next-env.d.ts
 # generated speech cache
 backend/assets/tts_cache/
 backend/.env
+frontend/out/

@@ -1,0 +1,35 @@
+name: deploy-huggingface
+
+# Publishes the studio to a Hugging Face Space after the tests pass on main (or when run by hand).
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-huggingface
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "huggingface_hub>=0.25,<2"
+      - name: Publish to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          STUDIO_PASSWORD: ${{ secrets.STUDIO_PASSWORD }}
+          GOOGLE_TTS_API_KEY: ${{ secrets.GOOGLE_TTS_API_KEY }}
+          FREESOUND_API_KEY: ${{ secrets.FREESOUND_API_KEY }}
+          HF_SPACE_NAME: ${{ vars.HF_SPACE_NAME }}
+          HF_SPACE_PRIVATE: ${{ vars.HF_SPACE_PRIVATE }}
+        run: python deploy/hf_deploy.py

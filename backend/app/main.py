@@ -11,7 +11,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel, Field
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+import base64
+import secrets
 
 from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
 from .jobs import JobCancelled, JobStore
@@ -21,6 +24,31 @@ from .schemas import AnalyzeRequest, GenerateRequest, max_text_chars, ImportAsse
 from .tts import available_voices
 
 app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
+# Password protection for a hosted copy that only its owner uses: set STUDIO_PASSWORD (any user name works).
+# The browser asks once and then remembers it for the site, including audio previews and downloads.
+STUDIO_PASSWORD = os.getenv("STUDIO_PASSWORD", "")
+OPEN_PATHS = {"/api/health"}  # the hosting platform checks this without credentials
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    if not STUDIO_PASSWORD or request.url.path in OPEN_PATHS:
+        return await call_next(request)
+    header = request.headers.get("authorization", "")
+    if header.startswith("Basic "):
+        try:
+            supplied = base64.b64decode(header[6:]).decode("utf-8").split(":", 1)[1]
+        except Exception:
+            supplied = ""
+        if secrets.compare_digest(supplied.encode(), STUDIO_PASSWORD.encode()):
+            return await call_next(request)
+    return Response(
+        "كلمة المرور مطلوبة / Password required", status_code=401,
+        headers={"WWW-Authenticate": 'Basic realm="Arabic Voice Studio", charset="UTF-8"'},
+        media_type="text/plain; charset=utf-8",
+    )
+
+
 app.add_middleware(CORSMiddleware, allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 DATA = Path(os.getenv("OUTPUT_DIR", "/tmp/voice-studio-outputs"))
 DATA.mkdir(parents=True, exist_ok=True)
@@ -378,3 +406,10 @@ def merge_jobs(payload: MergeRequest, request: Request):
         "duration_seconds": total,
         "chapters": [{"index": i, "start_seconds": s} for i, s in enumerate(starts)],
     }
+
+
+# Single-service hosting: serve the exported interface (frontend/out) from the same address as the API.
+# Registered last, so every /api route above takes precedence.
+_FRONTEND_DIST = Path(os.getenv("FRONTEND_DIST", "")) if os.getenv("FRONTEND_DIST") else None
+if _FRONTEND_DIST and (_FRONTEND_DIST / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=_FRONTEND_DIST, html=True), name="interface")

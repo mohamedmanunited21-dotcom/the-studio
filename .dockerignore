@@ -1,0 +1,11 @@
+**/node_modules
+**/.next
+**/.next-*
+**/out
+**/__pycache__
+**/.pytest_cache
+**/.venv
+backend/assets/tts_cache
+backend/outputs
+e2e
+.git
