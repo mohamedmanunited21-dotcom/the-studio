@@ -26,8 +26,25 @@ from .tts import available_voices
 app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
 # Password protection for a hosted copy that only its owner uses: set STUDIO_PASSWORD (any user name works).
 # The browser asks once and then remembers it for the site, including audio previews and downloads.
-STUDIO_PASSWORD = os.getenv("STUDIO_PASSWORD", "")
+# Stripped: hosting dashboards often store a pasted value with a trailing newline or spaces.
+STUDIO_PASSWORD = os.getenv("STUDIO_PASSWORD", "").strip()
 OPEN_PATHS = {"/api/health"}  # the hosting platform checks this without credentials
+
+
+def _password_matches(encoded: str) -> bool:
+    """Browsers send Basic credentials as UTF-8 (current Chrome/Edge/Firefox) or Latin-1 (older ones)."""
+    try:
+        raw = base64.b64decode(encoded.strip())
+    except Exception:
+        return False
+    for charset in ("utf-8", "latin-1"):
+        try:
+            supplied = raw.decode(charset).split(":", 1)[1].strip()
+        except (UnicodeDecodeError, IndexError):
+            continue
+        if secrets.compare_digest(supplied.encode("utf-8"), STUDIO_PASSWORD.encode("utf-8")):
+            return True
+    return False
 
 
 @app.middleware("http")
@@ -35,13 +52,8 @@ async def require_password(request: Request, call_next):
     if not STUDIO_PASSWORD or request.url.path in OPEN_PATHS:
         return await call_next(request)
     header = request.headers.get("authorization", "")
-    if header.startswith("Basic "):
-        try:
-            supplied = base64.b64decode(header[6:]).decode("utf-8").split(":", 1)[1]
-        except Exception:
-            supplied = ""
-        if secrets.compare_digest(supplied.encode(), STUDIO_PASSWORD.encode()):
-            return await call_next(request)
+    if header.startswith("Basic ") and _password_matches(header[6:]):
+        return await call_next(request)
     return Response(
         "كلمة المرور مطلوبة / Password required", status_code=401,
         headers={"WWW-Authenticate": 'Basic realm="Arabic Voice Studio", charset="UTF-8"'},
