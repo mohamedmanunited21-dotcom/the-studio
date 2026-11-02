@@ -23,6 +23,10 @@ A local-first Arabic text-to-speech and basic audio mixing studio with an Arabic
 - The sound library uses official APIs by default (Openverse, Wikimedia Commons, BBC, and Freesound with a free key). Sites without an API are off unless `ALLOW_SCRAPING=1`.
 - All settings are documented in `backend/.env.example`.
 
+## Online hosting (Render)
+
+`render.yaml` deploys the studio as one web service built from the root `Dockerfile`: the server serves the interface and the API on one address, protected by `STUDIO_PASSWORD`. Create it once in Render (New > Blueprint, pick this repository, choose the password); every push to `main` redeploys it. The free plan sleeps after 15 minutes without visits and wakes in about a minute.
+
 ## Quick start (recommended): Docker Desktop
 
 Requirements: Docker Desktop with Linux containers enabled, internet connection during first image build, about 2 GB of available disk space. On Windows, run from PowerShell.

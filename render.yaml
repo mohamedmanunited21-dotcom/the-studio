@@ -1,0 +1,23 @@
+# Render blueprint: one web service built from the root Dockerfile (API + interface on one address).
+# Render redeploys automatically on every push to main. The free plan sleeps after 15 minutes without
+# visits; the next visit wakes it in about a minute.
+services:
+  - type: web
+    name: arabic-voice-studio
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      # The link is public, so the studio asks for this password (any user name). You choose it when
+      # creating the service; change it later under Environment in the Render dashboard.
+      - key: STUDIO_PASSWORD
+        sync: false
+      # Optional: Google HD voices. Leave empty to use only the free Edge voices.
+      - key: GOOGLE_TTS_API_KEY
+        sync: false
+      - key: ENABLE_EDGE_TTS
+        value: "1"

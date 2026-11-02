@@ -1,11 +1,9 @@
 name: deploy-huggingface
 
-# Publishes the studio to a Hugging Face Space after the tests pass on main (or when run by hand).
+# Publishes the studio to a Hugging Face Space.
+# Manual only: Hugging Face now requires a PRO subscription for Docker Spaces, so the studio is hosted on
+# Render (render.yaml) instead. Run this by hand if you ever subscribe to Hugging Face PRO.
 on:
-  workflow_run:
-    workflows: [tests]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -14,12 +12,9 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
