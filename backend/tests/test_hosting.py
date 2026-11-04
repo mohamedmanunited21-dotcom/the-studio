@@ -15,8 +15,9 @@ def _restore_open_app(monkeypatch):
     importlib.reload(main)
 
 
-def _app(monkeypatch, tmp_path, password="", dist=None):
+def _app(monkeypatch, tmp_path, password="", dist=None, sha256=""):
     monkeypatch.setenv("STUDIO_PASSWORD", password)
+    monkeypatch.setenv("STUDIO_PASSWORD_SHA256", sha256)
     if dist:
         monkeypatch.setenv("FRONTEND_DIST", str(dist))
     else:
@@ -97,3 +98,13 @@ def test_password_tolerates_newline_spaces_and_arabic(monkeypatch, tmp_path):
     client = _app(monkeypatch, tmp_path, password="caf\u00e9")
     assert client.get("/api/voices", headers=latin).status_code == 200
     assert client.get("/api/voices", headers=_auth("wrong")).status_code == 401
+
+
+def test_hashed_password_and_arabic_digits(monkeypatch, tmp_path):
+    import hashlib
+    client = _app(monkeypatch, tmp_path, sha256=hashlib.sha256(b"4827193056").hexdigest())
+    assert client.get("/api/voices").status_code == 401                         # protected by the hash alone
+    assert client.post("/login", data={"password": "1234567890"}, follow_redirects=False).status_code == 200
+    ok = client.post("/login", data={"password": "٤٨٢٧١٩٣٠٥٦"}, follow_redirects=False)  # Arabic keyboard digits
+    assert ok.status_code == 303 and "studio_session" in ok.headers["set-cookie"]
+    assert client.get("/api/voices").status_code == 200
