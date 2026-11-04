@@ -34,9 +34,45 @@ def test_password_required(monkeypatch, tmp_path):
     client = _app(monkeypatch, tmp_path, password="s3cret")
     assert client.get("/api/health").status_code == 200          # platform health check stays open
     denied = client.get("/api/voices")
-    assert denied.status_code == 401 and "Basic" in denied.headers["www-authenticate"]
+    assert denied.status_code == 401
+    assert "www-authenticate" not in denied.headers              # never trigger the browser's own sign-in box
     assert client.get("/api/voices", headers=_auth("wrong")).status_code == 401
     assert client.get("/api/voices", headers=_auth("s3cret")).status_code == 200
+
+
+def test_login_page_flow(monkeypatch, tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>studio</html>", encoding="utf-8")
+    client = _app(monkeypatch, tmp_path, password="s3cret", dist=dist)
+    first = client.get("/", headers={"accept": "text/html"}, follow_redirects=False)
+    assert first.status_code == 303 and first.headers["location"].startswith("/login")
+    page = client.get(first.headers["location"])
+    assert page.status_code == 200 and 'name="password"' in page.text and 'dir="rtl"' in page.text
+    bad = client.post("/login", data={"password": "nope", "next": "/"}, follow_redirects=False)
+    assert bad.status_code == 200 and "غير صحيحة" in bad.text
+    good = client.post("/login", data={"password": "s3cret\n", "next": "/"}, follow_redirects=False)
+    assert good.status_code == 303 and good.headers["location"] == "/"
+    assert "studio_session" in good.headers["set-cookie"] and "HttpOnly" in good.headers["set-cookie"]
+    assert "studio" in client.get("/").text                       # the cookie now opens the studio
+    assert client.get("/api/voices").status_code == 200           # ... and its API calls
+
+
+def test_login_never_redirects_off_site(monkeypatch, tmp_path):
+    client = _app(monkeypatch, tmp_path, password="s3cret")
+    for target in ("https://evil.example", "//evil.example"):
+        r = client.post("/login", data={"password": "s3cret", "next": target}, follow_redirects=False)
+        assert r.headers["location"] == "/"
+    page = client.get('/login?next="><script>x</script>')
+    assert "<script>x" not in page.text
+
+
+def test_login_attempts_are_limited(monkeypatch, tmp_path):
+    client = _app(monkeypatch, tmp_path, password="s3cret")
+    for _ in range(10):
+        client.post("/login", data={"password": "wrong"})
+    locked = client.post("/login", data={"password": "s3cret"}, follow_redirects=False)
+    assert locked.status_code == 429
 
 
 def test_no_password_means_open(monkeypatch, tmp_path):

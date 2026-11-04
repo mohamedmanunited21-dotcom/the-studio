@@ -1,4 +1,4 @@
-"""Local-development MVP. No authentication: never expose publicly unchanged."""
+"""Arabic AI Voice Studio API. Set STUDIO_PASSWORD before exposing it publicly (see the login page below)."""
 from pathlib import Path
 import os
 import shutil
@@ -11,10 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel, Field
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import base64
+import hashlib
+import hmac
+import html as html_lib
 import secrets
+import urllib.parse
 
 from .audio import ASSET_CATALOG, ASSETS, BUILTIN_LICENSE, concat_audio, get_catalog, make_silence, render, run
 from .jobs import JobCancelled, JobStore
@@ -24,11 +28,26 @@ from .schemas import AnalyzeRequest, GenerateRequest, max_text_chars, ImportAsse
 from .tts import available_voices
 
 app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
-# Password protection for a hosted copy that only its owner uses: set STUDIO_PASSWORD (any user name works).
-# The browser asks once and then remembers it for the site, including audio previews and downloads.
+# Password protection for a hosted copy that only its owner uses: set STUDIO_PASSWORD.
+# Visitors get the studio's own login page (not the browser's sign-in box, which some browsers and extensions
+# dismiss); a correct password sets a signed cookie for 30 days. Scripts and tests may also send the password
+# with HTTP Basic auth (any user name).
 # Stripped: hosting dashboards often store a pasted value with a trailing newline or spaces.
 STUDIO_PASSWORD = os.getenv("STUDIO_PASSWORD", "").strip()
-OPEN_PATHS = {"/api/health"}  # the hosting platform checks this without credentials
+OPEN_PATHS = {"/api/health", "/login"}  # the platform checks health without credentials
+SESSION_COOKIE = "studio_session"
+SESSION_DAYS = 30
+_LOGIN_ATTEMPTS: dict[str, deque] = defaultdict(deque)
+LOGIN_LIMIT = (10, 600)  # attempts per visitor per 10 minutes
+
+
+def _same(a: str, b: str) -> bool:
+    return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
+def _session_token() -> str:
+    """Derived from the password, so changing STUDIO_PASSWORD signs every device out."""
+    return hmac.new(STUDIO_PASSWORD.encode("utf-8"), b"studio-session-v1", hashlib.sha256).hexdigest()
 
 
 def _password_matches(encoded: str) -> bool:
@@ -42,23 +61,106 @@ def _password_matches(encoded: str) -> bool:
             supplied = raw.decode(charset).split(":", 1)[1].strip()
         except (UnicodeDecodeError, IndexError):
             continue
-        if secrets.compare_digest(supplied.encode("utf-8"), STUDIO_PASSWORD.encode("utf-8")):
+        if _same(supplied, STUDIO_PASSWORD):
             return True
     return False
 
 
+def _authorized(request: Request) -> bool:
+    cookie = request.cookies.get(SESSION_COOKIE, "")
+    if cookie and _same(cookie, _session_token()):
+        return True
+    header = request.headers.get("authorization", "")
+    return header.startswith("Basic ") and _password_matches(header[6:])
+
+
 @app.middleware("http")
 async def require_password(request: Request, call_next):
-    if not STUDIO_PASSWORD or request.url.path in OPEN_PATHS:
+    if not STUDIO_PASSWORD or request.url.path in OPEN_PATHS or _authorized(request):
         return await call_next(request)
-    header = request.headers.get("authorization", "")
-    if header.startswith("Basic ") and _password_matches(header[6:]):
-        return await call_next(request)
-    return Response(
-        "كلمة المرور مطلوبة / Password required", status_code=401,
-        headers={"WWW-Authenticate": 'Basic realm="Arabic Voice Studio", charset="UTF-8"'},
-        media_type="text/plain; charset=utf-8",
-    )
+    if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/login?next={urllib.parse.quote(target, safe='')}", status_code=303)
+    # No WWW-Authenticate header on purpose: it would make the browser show its own sign-in box.
+    return JSONResponse({"detail": "انتهت الجلسة. افتح الصفحة الرئيسية وسجّل الدخول من جديد."}, status_code=401)
+
+
+_LOGIN_PAGE = """<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تسجيل الدخول | استوديو الصوت العربي</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
+         font-family: "Segoe UI", Tahoma, system-ui, sans-serif; background: #f4efe6; color: #1f2a2a; }
+  form { width: 100%; max-width: 360px; background: #fffdf8; border: 1px solid #e6dccb; border-radius: 16px;
+         padding: 28px 24px; box-shadow: 0 8px 30px rgba(31, 42, 42, .08); }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  p { margin: 0 0 20px; color: #5d6b6b; font-size: 14px; }
+  label { display: block; font-size: 14px; margin-bottom: 6px; }
+  input { width: 100%; font-size: 17px; padding: 12px 14px; border: 1px solid #cbbfa8; border-radius: 10px;
+          background: #fff; color: inherit; }
+  input:focus { outline: 2px solid #136f63; border-color: #136f63; }
+  button { width: 100%; margin-top: 16px; font-size: 17px; padding: 12px; border: 0; border-radius: 10px;
+           background: #136f63; color: #fff; cursor: pointer; }
+  .error { background: #fbe9e7; color: #9b2c1f; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 14px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #151c1c; color: #eef3f2; }
+    form { background: #1d2626; border-color: #2e3a3a; box-shadow: none; }
+    p { color: #a8b5b4; }
+    input { background: #121818; border-color: #3a4848; }
+    .error { background: #3b1e1a; color: #f4b4a9; }
+  }
+</style></head>
+<body><form method="post" action="/login">
+  <h1>استوديو الصوت العربي</h1>
+  <p>اكتب كلمة المرور للدخول. سيتذكرك هذا الجهاز لمدة 30 يومًا.</p>
+  __ERROR__
+  <label for="password">كلمة المرور</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+  <input type="hidden" name="next" value="__NEXT__">
+  <button type="submit">دخول</button>
+</form></body></html>"""
+
+
+def _safe_next(target: str) -> str:
+    # Only paths on this site: never redirect to another domain after login.
+    return target if target.startswith("/") and not target.startswith("//") else "/"
+
+
+def _login_page(next_path: str, error: str = "", status: int = 200) -> HTMLResponse:
+    html = _LOGIN_PAGE.replace("__NEXT__", html_lib.escape(_safe_next(next_path), quote=True))
+    html = html.replace("__ERROR__", f'<div class="error" role="alert">{html_lib.escape(error)}</div>' if error else "")
+    return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/login")
+def login_form(next: str = "/"):
+    if not STUDIO_PASSWORD:
+        return RedirectResponse("/", status_code=303)
+    return _login_page(next)
+
+
+@app.post("/login")
+def login_submit(request: Request, password: str = Form(default=""), next: str = Form(default="/")):
+    if not STUDIO_PASSWORD:
+        return RedirectResponse("/", status_code=303)
+    attempts = _LOGIN_ATTEMPTS[_visitor(request)]
+    now = time.monotonic()
+    while attempts and now - attempts[0] > LOGIN_LIMIT[1]:
+        attempts.popleft()
+    if len(attempts) >= LOGIN_LIMIT[0]:
+        return _login_page(next, "محاولات كثيرة. انتظر عشر دقائق ثم حاول مرة أخرى.", 429)
+    if not _same(password.strip(), STUDIO_PASSWORD):
+        attempts.append(now)
+        return _login_page(next, "كلمة المرور غير صحيحة. حاول مرة أخرى.")  # 200: a form error, not a broken page
+    attempts.clear()
+    response = RedirectResponse(_safe_next(next), status_code=303)
+    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    response.set_cookie(SESSION_COOKIE, _session_token(), max_age=SESSION_DAYS * 86400,
+                        httponly=True, secure=secure, samesite="lax", path="/")
+    return response
 
 
 app.add_middleware(CORSMiddleware, allow_origins=[os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])

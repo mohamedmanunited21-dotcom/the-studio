@@ -14,18 +14,25 @@ const check = (name, ok, detail = "", soft = false) => {
 };
 
 const browser = await chromium.launch();
-// STUDIO_PASSWORD: the hosted copy asks for a password (any user name is accepted).
+// STUDIO_PASSWORD: the hosted copy shows its own login page first; the test signs in through it like a person.
 const password = process.env.STUDIO_PASSWORD;
-const context = await browser.newContext({
-  viewport: { width: 1400, height: 1000 },
-  ...(password ? { httpCredentials: { username: "studio", password } } : {}),
-});
+const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", e => errors.push(String(e)));
 page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
 await page.goto(BASE, { waitUntil: "networkidle" });
+if (password) {
+  check("login page shown instead of the browser's sign-in box", page.url().includes("/login"), page.url());
+  await page.fill("#password", "wrong-password");
+  await page.click("button[type=submit]");
+  check("wrong password is refused with a message", (await page.textContent("body")).includes("غير صحيحة"));
+  await page.fill("#password", password);
+  await page.click("button[type=submit]");
+  await page.waitForLoadState("networkidle");
+  check("correct password opens the studio", !page.url().includes("/login"), page.url());
+}
 await page.waitForTimeout(1500);
 check("page loads without script errors", errors.length === 0, errors.join(" | ").slice(0, 300));
 
