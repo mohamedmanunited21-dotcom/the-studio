@@ -108,3 +108,19 @@ def test_hashed_password_and_arabic_digits(monkeypatch, tmp_path):
     ok = client.post("/login", data={"password": "٤٨٢٧١٩٣٠٥٦"}, follow_redirects=False)  # Arabic keyboard digits
     assert ok.status_code == 303 and "studio_session" in ok.headers["set-cookie"]
     assert client.get("/api/voices").status_code == 200
+
+
+def test_open_copy_limits_each_visitor(monkeypatch, tmp_path):
+    monkeypatch.setenv("RATE_LIMIT", "1")
+    monkeypatch.setenv("BEHIND_PROXY", "1")
+    monkeypatch.setenv("RATE_TEXT_PER_HOUR", "2")
+    client = _app(monkeypatch, tmp_path)
+    alice = {"x-forwarded-for": "1.1.1.1"}
+    for _ in range(2):
+        assert client.post("/api/style", json={"text": "مطر"}, headers=alice).status_code == 200
+    assert client.post("/api/style", json={"text": "مطر"}, headers=alice).status_code == 429
+    # A visitor cannot dodge the limit by sending a fake address in front of the real one
+    spoof = {"x-forwarded-for": "9.9.9.9, 1.1.1.1"}
+    assert client.post("/api/style", json={"text": "مطر"}, headers=spoof).status_code == 429
+    bob = {"x-forwarded-for": "2.2.2.2"}
+    assert client.post("/api/style", json={"text": "مطر"}, headers=bob).status_code == 200

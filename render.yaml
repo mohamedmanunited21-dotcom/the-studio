@@ -12,8 +12,8 @@ services:
     autoDeploy: true
     healthCheckPath: /api/health
     envVars:
-      # The link is public, so the studio asks for this password (any user name). You choose it when
-      # creating the service; change it later under Environment in the Render dashboard.
+      # Optional password: set it under Environment in the Render dashboard to show a login page.
+      # Without it the link opens for anyone (with the per-visitor limits below).
       - key: STUDIO_PASSWORD
         sync: false
       # Optional: Google HD voices. Leave empty to use only the free Edge voices.
@@ -21,3 +21,14 @@ services:
         sync: false
       - key: ENABLE_EDGE_TTS
         value: "1"
+      # Per-visitor hourly limits, so a stranger who finds the link cannot overload the free server.
+      - key: RATE_LIMIT
+        value: "1"
+      - key: BEHIND_PROXY
+        value: "1"
+      - key: RATE_GENERATE_PER_HOUR
+        value: "40"
+      - key: RATE_TEXT_PER_HOUR
+        value: "200"
+      - key: RATE_SEARCH_PER_HOUR
+        value: "120"
