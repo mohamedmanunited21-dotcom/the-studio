@@ -34,6 +34,12 @@ app = FastAPI(title="Arabic AI Voice Studio API", version="0.1.0")
 # with HTTP Basic auth (any user name).
 # Stripped: hosting dashboards often store a pasted value with a trailing newline or spaces.
 STUDIO_PASSWORD = os.getenv("STUDIO_PASSWORD", "").strip()
+# Alternative to STUDIO_PASSWORD: only the SHA-256 of the password, so it can live in render.yaml without the
+# password itself. Either one turns protection on; a password matching either one is accepted.
+STUDIO_PASSWORD_SHA256 = os.getenv("STUDIO_PASSWORD_SHA256", "").strip().lower()
+PROTECTED = bool(STUDIO_PASSWORD or STUDIO_PASSWORD_SHA256)
+# Arabic-Indic digits typed on an Arabic keyboard count as the same digits.
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 OPEN_PATHS = {"/api/health", "/login"}  # the platform checks health without credentials
 SESSION_COOKIE = "studio_session"
 SESSION_DAYS = 30
@@ -45,9 +51,17 @@ def _same(a: str, b: str) -> bool:
     return secrets.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
+def _password_ok(supplied: str) -> bool:
+    supplied = supplied.strip().translate(_DIGITS)
+    if STUDIO_PASSWORD and _same(supplied, STUDIO_PASSWORD.translate(_DIGITS)):
+        return True
+    return bool(STUDIO_PASSWORD_SHA256) and _same(hashlib.sha256(supplied.encode("utf-8")).hexdigest(), STUDIO_PASSWORD_SHA256)
+
+
 def _session_token() -> str:
-    """Derived from the password, so changing STUDIO_PASSWORD signs every device out."""
-    return hmac.new(STUDIO_PASSWORD.encode("utf-8"), b"studio-session-v1", hashlib.sha256).hexdigest()
+    """Derived from the password settings, so changing them signs every device out."""
+    key = f"{STUDIO_PASSWORD}|{STUDIO_PASSWORD_SHA256}".encode("utf-8")
+    return hmac.new(key, b"studio-session-v1", hashlib.sha256).hexdigest()
 
 
 def _password_matches(encoded: str) -> bool:
@@ -58,10 +72,10 @@ def _password_matches(encoded: str) -> bool:
         return False
     for charset in ("utf-8", "latin-1"):
         try:
-            supplied = raw.decode(charset).split(":", 1)[1].strip()
+            supplied = raw.decode(charset).split(":", 1)[1]
         except (UnicodeDecodeError, IndexError):
             continue
-        if _same(supplied, STUDIO_PASSWORD):
+        if _password_ok(supplied):
             return True
     return False
 
@@ -76,7 +90,7 @@ def _authorized(request: Request) -> bool:
 
 @app.middleware("http")
 async def require_password(request: Request, call_next):
-    if not STUDIO_PASSWORD or request.url.path in OPEN_PATHS or _authorized(request):
+    if not PROTECTED or request.url.path in OPEN_PATHS or _authorized(request):
         return await call_next(request)
     if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
         target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -137,14 +151,14 @@ def _login_page(next_path: str, error: str = "", status: int = 200) -> HTMLRespo
 
 @app.get("/login")
 def login_form(next: str = "/"):
-    if not STUDIO_PASSWORD:
+    if not PROTECTED:
         return RedirectResponse("/", status_code=303)
     return _login_page(next)
 
 
 @app.post("/login")
 def login_submit(request: Request, password: str = Form(default=""), next: str = Form(default="/")):
-    if not STUDIO_PASSWORD:
+    if not PROTECTED:
         return RedirectResponse("/", status_code=303)
     attempts = _LOGIN_ATTEMPTS[_visitor(request)]
     now = time.monotonic()
@@ -152,7 +166,7 @@ def login_submit(request: Request, password: str = Form(default=""), next: str =
         attempts.popleft()
     if len(attempts) >= LOGIN_LIMIT[0]:
         return _login_page(next, "محاولات كثيرة. انتظر عشر دقائق ثم حاول مرة أخرى.", 429)
-    if not _same(password.strip(), STUDIO_PASSWORD):
+    if not _password_ok(password):
         attempts.append(now)
         return _login_page(next, "كلمة المرور غير صحيحة. حاول مرة أخرى.")  # 200: a form error, not a broken page
     attempts.clear()
