@@ -187,6 +187,11 @@ JOBS = JobStore(DATA, ttl_seconds=int(float(os.getenv("JOB_TTL_HOURS", "24")) * 
 # Public sharing mode: set PUBLIC_MODE=1 when the app is reachable by strangers (tunnel / hosting).
 # It removes everything that spends the owner's money or fetches arbitrary files for the visitor.
 PUBLIC_MODE = os.getenv("PUBLIC_MODE") == "1"
+# Per-visitor limits without the rest of public mode (for a hosted copy left open without a password).
+RATE_LIMIT_ON = PUBLIC_MODE or os.getenv("RATE_LIMIT") == "1"
+# Behind one hosting proxy (Render): the proxy appends the real client address as the LAST X-Forwarded-For
+# entry; earlier entries come from the visitor and could be forged, so they are ignored.
+BEHIND_PROXY = os.getenv("BEHIND_PROXY") == "1"
 TRUSTED_PROXIES = {p.strip() for p in os.getenv("TRUSTED_PROXIES", "127.0.0.1,::1,localhost").split(",") if p.strip()}
 RATE_LIMITS = {  # bucket -> (max requests, window seconds), per visitor
     "generate": (int(os.getenv("RATE_GENERATE_PER_HOUR", "12")), 3600),
@@ -200,6 +205,10 @@ _HITS: dict[tuple[str, str], deque] = defaultdict(deque)
 def _visitor(request: Request) -> str:
     # Only trust proxy headers if the direct client IP is a known trusted proxy or loopback
     client_ip = request.client.host if request.client else "unknown"
+    if BEHIND_PROXY:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded.strip():
+            return forwarded.split(",")[-1].strip()
     if PUBLIC_MODE and (client_ip in TRUSTED_PROXIES or client_ip in ("127.0.0.1", "::1", "localhost")):
         for header in ("cf-connecting-ip", "x-forwarded-for"):
             value = request.headers.get(header)
@@ -209,7 +218,7 @@ def _visitor(request: Request) -> str:
 
 
 def _limit(request: Request, bucket: str) -> None:
-    if not PUBLIC_MODE:
+    if not RATE_LIMIT_ON:
         return
     maximum, window = RATE_LIMITS[bucket]
     now = time.monotonic()
@@ -217,7 +226,7 @@ def _limit(request: Request, bucket: str) -> None:
     while hits and now - hits[0] > window:
         hits.popleft()
     if len(hits) >= maximum:
-        raise HTTPException(429, "تجاوزتَ الحد المسموح في النسخة التجريبية. جرّب بعد قليل.")
+        raise HTTPException(429, "تجاوزتَ الحد المسموح للاستخدام في الساعة. جرّب بعد قليل.")
     hits.append(now)
 
 
